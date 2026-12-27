@@ -1,7 +1,11 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using DesktopWidgets.Core.Models;
+using DesktopWidgets.Core.Services;
+using Color = System.Windows.Media.Color;
 
 namespace DesktopWidgets.App.Views;
 
@@ -34,6 +38,7 @@ public partial class MediaWidget : WidgetWindowBase
         {
             IdlePanel.Visibility = Visibility.Visible;
             ActivePanel.Visibility = Visibility.Collapsed;
+            AmbientGlowOverlay.Background = null;
             ApplyVisibilityState();
             return;
         }
@@ -43,7 +48,8 @@ public partial class MediaWidget : WidgetWindowBase
 
         TitleText.Text = snapshot.Title;
         ArtistText.Text = string.IsNullOrWhiteSpace(snapshot.Artist) ? snapshot.AlbumTitle : snapshot.Artist;
-        PlayPauseGlyph.Text = snapshot.IsPlaying ? "\uE769" : "\uE768";
+        PlayIconPath.Visibility = snapshot.IsPlaying ? Visibility.Collapsed : Visibility.Visible;
+        PauseIconPath.Visibility = snapshot.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
 
         UpdateTimelineDisplay(snapshot.Position, snapshot.Duration);
 
@@ -87,30 +93,95 @@ public partial class MediaWidget : WidgetWindowBase
     {
         if (bytes is null || bytes.Length == 0)
         {
-            AlbumArtImage.Source = null;
-            FallbackArtGlyph.Visibility = Visibility.Visible;
+            ClearThumbnail();
             return;
         }
 
         try
         {
             using var ms = new MemoryStream(bytes);
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            bmp.DecodePixelWidth = 128;
-            bmp.StreamSource = ms;
-            bmp.EndInit();
-            bmp.Freeze();
+            var decoder = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+            if (decoder.Frames.Count == 0)
+            {
+                ClearThumbnail();
+                return;
+            }
 
-            AlbumArtImage.Source = bmp;
+            // Convert to BGRA32 and run AlbumArtCropper to strip white/gray/black SMTC pillarbox bars + square-crop.
+            BitmapSource frame = decoder.Frames[0];
+            if (frame.PixelWidth > 256 || frame.PixelHeight > 256)
+            {
+                var scale = 256.0 / Math.Max(frame.PixelWidth, frame.PixelHeight);
+                frame = new TransformedBitmap(frame, new ScaleTransform(scale, scale));
+            }
+
+            var bgraFrame = new FormatConvertedBitmap(frame, PixelFormats.Bgra32, null, 0);
+            var w = bgraFrame.PixelWidth;
+            var h = bgraFrame.PixelHeight;
+            var stride = w * 4;
+            var pixels = new byte[stride * h];
+            bgraFrame.CopyPixels(pixels, stride, 0);
+
+            var analysis = AlbumArtCropper.AnalyzeBgra32(pixels, w, h, stride);
+            BitmapSource finalSource = bgraFrame;
+            if (analysis.CropRect.Width >= 8 && analysis.CropRect.Height >= 8 &&
+                (analysis.CropRect.X > 0 || analysis.CropRect.Y > 0 ||
+                 analysis.CropRect.Width < w || analysis.CropRect.Height < h))
+            {
+                finalSource = new CroppedBitmap(
+                    bgraFrame,
+                    new Int32Rect(analysis.CropRect.X, analysis.CropRect.Y, analysis.CropRect.Width, analysis.CropRect.Height));
+            }
+
+            if (finalSource.CanFreeze) finalSource.Freeze();
+
+            var brush = new ImageBrush(finalSource)
+            {
+                Stretch = Stretch.UniformToFill,
+                AlignmentX = AlignmentX.Center,
+                AlignmentY = AlignmentY.Center
+            };
+            RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
+            brush.Freeze();
+
+            AlbumArtFrame.Background = brush;
             FallbackArtGlyph.Visibility = Visibility.Collapsed;
+            ApplyAmbientGlow(analysis.AmbientAccent);
         }
         catch
         {
-            AlbumArtImage.Source = null;
-            FallbackArtGlyph.Visibility = Visibility.Visible;
+            ClearThumbnail();
         }
+    }
+
+    private void ClearThumbnail()
+    {
+        AlbumArtFrame.SetResourceReference(Border.BackgroundProperty, "InnerPillBrush");
+        FallbackArtGlyph.Visibility = Visibility.Visible;
+        AmbientGlowOverlay.Background = null;
+    }
+
+    private void ApplyAmbientGlow(RgbColor? accent)
+    {
+        if (accent is null)
+        {
+            AmbientGlowOverlay.Background = null;
+            return;
+        }
+
+        var c = accent.Value;
+        var glow = new RadialGradientBrush
+        {
+            Center = new System.Windows.Point(0.20, 0.50),
+            GradientOrigin = new System.Windows.Point(0.18, 0.45),
+            RadiusX = 0.72,
+            RadiusY = 0.95
+        };
+        glow.GradientStops.Add(new GradientStop(Color.FromArgb(0xB8, c.R, c.G, c.B), 0.0));
+        glow.GradientStops.Add(new GradientStop(Color.FromArgb(0x40, c.R, c.G, c.B), 0.50));
+        glow.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, c.R, c.G, c.B), 1.0));
+        glow.Freeze();
+        AmbientGlowOverlay.Background = glow;
     }
 
     private void ApplyVisibilityState()

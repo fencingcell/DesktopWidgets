@@ -8,7 +8,7 @@ namespace DesktopWidgets.Win32.Providers;
 
 public sealed class SmtcMediaProvider : IMediaProvider
 {
-    private const int MaxThumbnailBytes = 512 * 1024;
+    private const int MaxThumbnailBytes = 4 * 1024 * 1024;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
 
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
@@ -32,7 +32,7 @@ public sealed class SmtcMediaProvider : IMediaProvider
             _manager.SessionsChanged += OnSessionsChanged;
 
             AttachToSession(_manager.GetCurrentSession());
-            await RefreshSnapshotAsync(ct).ConfigureAwait(false);
+            await RefreshSnapshotAsync(forceReloadThumbnail: true, ct).ConfigureAwait(false);
             AppLogger.Info("SmtcMediaProvider initialized.");
         }
         catch (Exception ex)
@@ -86,7 +86,7 @@ public sealed class SmtcMediaProvider : IMediaProvider
     private void OnCurrentSessionChanged(GlobalSystemMediaTransportControlsSessionManager sender, CurrentSessionChangedEventArgs args)
     {
         AttachToSession(sender.GetCurrentSession());
-        _ = RefreshSnapshotAsync(CancellationToken.None);
+        _ = RefreshSnapshotAsync(forceReloadThumbnail: true, CancellationToken.None);
     }
 
     private void OnSessionsChanged(GlobalSystemMediaTransportControlsSessionManager sender, SessionsChangedEventArgs args)
@@ -96,7 +96,7 @@ public sealed class SmtcMediaProvider : IMediaProvider
         {
             AttachToSession(active);
         }
-        _ = RefreshSnapshotAsync(CancellationToken.None);
+        _ = RefreshSnapshotAsync(forceReloadThumbnail: true, CancellationToken.None);
     }
 
     private void AttachToSession(GlobalSystemMediaTransportControlsSession? session)
@@ -105,9 +105,9 @@ public sealed class SmtcMediaProvider : IMediaProvider
         {
             try
             {
-                _currentSession.MediaPropertiesChanged -= OnSessionDetailChanged;
-                _currentSession.PlaybackInfoChanged -= OnSessionDetailChanged;
-                _currentSession.TimelinePropertiesChanged -= OnSessionDetailChanged;
+                _currentSession.MediaPropertiesChanged -= OnMediaPropertiesChanged;
+                _currentSession.PlaybackInfoChanged -= OnPlaybackOrTimelineChanged;
+                _currentSession.TimelinePropertiesChanged -= OnPlaybackOrTimelineChanged;
             }
             catch { }
         }
@@ -115,22 +115,30 @@ public sealed class SmtcMediaProvider : IMediaProvider
         _currentSession = session;
         if (_currentSession is not null)
         {
-            _currentSession.MediaPropertiesChanged += OnSessionDetailChanged;
-            _currentSession.PlaybackInfoChanged += OnSessionDetailChanged;
-            _currentSession.TimelinePropertiesChanged += OnSessionDetailChanged;
+            _currentSession.MediaPropertiesChanged += OnMediaPropertiesChanged;
+            _currentSession.PlaybackInfoChanged += OnPlaybackOrTimelineChanged;
+            _currentSession.TimelinePropertiesChanged += OnPlaybackOrTimelineChanged;
         }
     }
 
-    private void OnSessionDetailChanged(GlobalSystemMediaTransportControlsSession sender, object args)
+    private void OnMediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
     {
-        _ = RefreshSnapshotAsync(CancellationToken.None);
+        // Always reload thumbnail on MediaPropertiesChanged because many players push updated cover art
+        // in a second MediaPropertiesChanged event after the track title has already changed.
+        _ = RefreshSnapshotAsync(forceReloadThumbnail: true, CancellationToken.None);
     }
 
-    private async Task RefreshSnapshotAsync(CancellationToken ct)
+    private void OnPlaybackOrTimelineChanged(GlobalSystemMediaTransportControlsSession sender, object args)
+    {
+        _ = RefreshSnapshotAsync(forceReloadThumbnail: false, CancellationToken.None);
+    }
+
+    private async Task RefreshSnapshotAsync(bool forceReloadThumbnail, CancellationToken ct)
     {
         if (_disposed) return;
 
         await _refreshLock.WaitAsync(ct).ConfigureAwait(false);
+        string? trackChangedToScheduleRetry = null;
         try
         {
             var session = _currentSession ?? _manager?.GetCurrentSession();
@@ -170,12 +178,31 @@ public sealed class SmtcMediaProvider : IMediaProvider
             }
 
             var trackKey = $"{appId}|{title}|{artist}|{album}";
-            byte[]? thumb = _cachedThumbnail;
-            if (!string.Equals(trackKey, _lastTrackKey, StringComparison.Ordinal))
+            var trackChanged = !string.Equals(trackKey, _lastTrackKey, StringComparison.Ordinal);
+            if (trackChanged)
             {
                 _lastTrackKey = trackKey;
-                thumb = await TryReadThumbnailAsync(props?.Thumbnail, ct).ConfigureAwait(false);
-                _cachedThumbnail = thumb;
+                trackChangedToScheduleRetry = trackKey;
+            }
+
+            byte[]? thumb = _cachedThumbnail;
+            if (trackChanged || forceReloadThumbnail || _cachedThumbnail is null)
+            {
+                var freshBytes = await TryReadThumbnailAsync(props?.Thumbnail, ct).ConfigureAwait(false);
+                if (freshBytes is not null)
+                {
+                    if (_cachedThumbnail is null || !BytesEqual(_cachedThumbnail, freshBytes))
+                    {
+                        _cachedThumbnail = freshBytes;
+                    }
+                    thumb = _cachedThumbnail;
+                }
+                else if (trackChanged)
+                {
+                    // Clear stale artwork from the previous track if the new track has no cover yet.
+                    _cachedThumbnail = null;
+                    thumb = null;
+                }
             }
 
             var hasContent = !string.IsNullOrWhiteSpace(title) || isPlaying;
@@ -203,6 +230,25 @@ public sealed class SmtcMediaProvider : IMediaProvider
         {
             _refreshLock.Release();
         }
+
+        // Some desktop players (NetEase / QQ Music / browsers) update SMTC cover art asynchronously
+        // ~400-700ms after track title changes without firing a second event. Schedule one quiet re-check.
+        if (trackChangedToScheduleRetry is not null && !_disposed)
+        {
+            var expectedTrack = trackChangedToScheduleRetry;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(650).ConfigureAwait(false);
+                    if (!_disposed && string.Equals(_lastTrackKey, expectedTrack, StringComparison.Ordinal))
+                    {
+                        await RefreshSnapshotAsync(forceReloadThumbnail: true, CancellationToken.None).ConfigureAwait(false);
+                    }
+                }
+                catch { }
+            });
+        }
     }
 
     private static async Task<byte[]?> TryReadThumbnailAsync(IRandomAccessStreamReference? thumbRef, CancellationToken ct)
@@ -210,25 +256,42 @@ public sealed class SmtcMediaProvider : IMediaProvider
         if (thumbRef is null) return null;
         try
         {
-            using var stream = await thumbRef.OpenReadAsync().AsTask(ct).ConfigureAwait(false);
-            if (stream.Size == 0 || stream.Size > MaxThumbnailBytes * 4)
+            using var winrtStream = await thumbRef.OpenReadAsync().AsTask(ct).ConfigureAwait(false);
+            if (winrtStream.Size == 0 || winrtStream.Size > MaxThumbnailBytes * 2)
             {
                 return null;
             }
 
-            var length = (uint)Math.Min(stream.Size, MaxThumbnailBytes);
-            using var reader = new DataReader(stream);
-            var loaded = await reader.LoadAsync(length).AsTask(ct).ConfigureAwait(false);
-            if (loaded == 0) return null;
+            winrtStream.Seek(0);
+            using var netStream = winrtStream.AsStreamForRead();
+            using var ms = new MemoryStream((int)Math.Min(winrtStream.Size, MaxThumbnailBytes));
 
-            var bytes = new byte[loaded];
-            reader.ReadBytes(bytes);
-            return bytes;
+            var buffer = new byte[16384];
+            var total = 0;
+            int read;
+            while ((read = await netStream.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            {
+                if (total + read > MaxThumbnailBytes)
+                {
+                    return null;
+                }
+                ms.Write(buffer, 0, read);
+                total += read;
+            }
+
+            return total > 0 ? ms.ToArray() : null;
         }
         catch
         {
             return null;
         }
+    }
+
+    private static bool BytesEqual(byte[] a, byte[] b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a.Length != b.Length) return false;
+        return a.AsSpan().SequenceEqual(b.AsSpan());
     }
 
     private void Publish(MediaSessionSnapshot snapshot)

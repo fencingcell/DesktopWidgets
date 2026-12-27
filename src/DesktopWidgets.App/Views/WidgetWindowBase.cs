@@ -122,7 +122,7 @@ public abstract class WidgetWindowBase : Window
         _hwndSource?.AddHook(WndProcHook);
 
         var clickThrough = _general.LayoutLocked && _placement.ClickThroughWhenLocked;
-        DesktopWindowHost.ApplyDesktopStyle(_hwnd, clickThrough, _general.Theme == WidgetTheme.DarkFrost);
+        DesktopWindowHost.ApplyDesktopStyle(_hwnd, clickThrough, _general.Theme != WidgetTheme.LightFrost);
         ApplyCurrentBackdrop(isDragging: false);
         _pinGuard?.Register(_hwnd);
     }

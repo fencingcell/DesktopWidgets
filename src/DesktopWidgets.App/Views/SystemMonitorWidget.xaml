@@ -4,123 +4,135 @@
                         xmlns:local="clr-namespace:DesktopWidgets.App.Views"
                         Title="SystemMonitorWidget">
     <Border x:Name="CardRootBorder" Style="{StaticResource CardRootBorderStyle}">
-        <StackPanel>
-            <!-- Header -->
-            <Grid Margin="0,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="SYSTEM" Style="{StaticResource WidgetTitleStyle}" />
-                <TextBlock x:Name="GpuNameText"
-                           Grid.Column="1"
-                           HorizontalAlignment="Right"
-                           Style="{StaticResource WidgetTitleStyle}"
-                           FontWeight="Normal"
-                           Text="GPU" />
-            </Grid>
+        <Grid>
+            <Border CornerRadius="7" Background="{StaticResource LiquidLensSheenBrush}" IsHitTestVisible="False" />
+            <Border VerticalAlignment="Top" Height="1" Margin="10,0" Background="{DynamicResource TopCausticBrush}" IsHitTestVisible="False" />
 
-            <!-- CPU & GPU 2-column row -->
-            <Grid Margin="0,0,0,10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="12" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <!-- CPU -->
-                <StackPanel Grid.Column="0">
-                    <Grid Margin="0,0,0,2">
-                        <TextBlock Text="CPU" Style="{StaticResource WidgetTitleStyle}" FontSize="10" />
-                    </Grid>
-                    <TextBlock x:Name="CpuPercentText"
-                               Text="0%"
-                               FontSize="22"
-                               Style="{StaticResource PrimaryValueTextStyle}"
-                               Margin="0,0,0,5" />
-                    <ProgressBar x:Name="CpuBar" Style="{StaticResource ThinProgressBarStyle}" Value="0" />
-                </StackPanel>
-
-                <!-- GPU -->
-                <StackPanel Grid.Column="2">
-                    <Grid Margin="0,0,0,2">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="GPU" Style="{StaticResource WidgetTitleStyle}" FontSize="10" />
-                        <TextBlock x:Name="GpuTempText"
-                                   Grid.Column="1"
-                                   HorizontalAlignment="Right"
-                                   FontSize="10"
-                                   Style="{StaticResource TabularBodyTextStyle}"
-                                   Foreground="{DynamicResource WarningBrush}"
-                                   Visibility="Collapsed"
-                                   Text="45°C" />
-                    </Grid>
-                    <TextBlock x:Name="GpuPercentText"
-                               Text="--"
-                               FontSize="22"
-                               Style="{StaticResource PrimaryValueTextStyle}"
-                               Margin="0,0,0,5" />
-                    <ProgressBar x:Name="GpuBar" Style="{StaticResource ThinProgressBarStyle}" Value="0" />
-                </StackPanel>
-            </Grid>
-
-            <!-- Memory -->
-            <StackPanel Margin="0,0,0,10">
-                <Grid Margin="0,0,0,4">
+            <StackPanel Margin="14,12">
+                <!-- Header -->
+                <Grid Margin="0,0,0,9">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="内存" Style="{StaticResource WidgetTitleStyle}" FontSize="11" />
-                    <TextBlock x:Name="MemoryText"
+                    <TextBlock Text="系统监测" Style="{StaticResource WidgetTitleStyle}" />
+                    <TextBlock x:Name="GpuNameText"
                                Grid.Column="1"
                                HorizontalAlignment="Right"
-                               FontSize="11"
-                               Style="{StaticResource TabularBodyTextStyle}"
-                               Text="0.0 / 0.0 GB (0%)" />
+                               Style="{StaticResource WidgetTitleStyle}"
+                               FontWeight="Normal"
+                               Text="GPU" />
                 </Grid>
-                <ProgressBar x:Name="MemoryBar" Style="{StaticResource ThinProgressBarStyle}" Value="0" />
+
+                <!-- CPU & GPU frosted mini-capsules -->
+                <Grid Margin="0,0,0,9">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- CPU Capsule -->
+                    <Border Grid.Column="0" Style="{StaticResource InnerGlassPillStyle}" Padding="10,8">
+                        <StackPanel>
+                            <TextBlock Text="CPU" Style="{StaticResource WidgetTitleStyle}" FontSize="10" Margin="0,0,0,2" />
+                            <TextBlock x:Name="CpuPercentText"
+                                       Text="0%"
+                                       FontSize="22"
+                                       Style="{StaticResource PrimaryValueTextStyle}"
+                                       Margin="0,0,0,6" />
+                            <ProgressBar x:Name="CpuBar" Style="{StaticResource ThinProgressBarStyle}" Value="0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- GPU Capsule -->
+                    <Border Grid.Column="2" Style="{StaticResource InnerGlassPillStyle}" Padding="10,8">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="GPU" Style="{StaticResource WidgetTitleStyle}" FontSize="10" VerticalAlignment="Center" />
+                                <Border x:Name="GpuTempPill"
+                                        Grid.Column="1"
+                                        HorizontalAlignment="Right"
+                                        CornerRadius="6"
+                                        Background="#28FBBF24"
+                                        Padding="5,1"
+                                        Visibility="Collapsed">
+                                    <TextBlock x:Name="GpuTempText"
+                                               FontSize="9.5"
+                                               FontWeight="SemiBold"
+                                               Style="{StaticResource TabularBodyTextStyle}"
+                                               Foreground="{DynamicResource WarningBrush}"
+                                               Text="45°" />
+                                </Border>
+                            </Grid>
+                            <TextBlock x:Name="GpuPercentText"
+                                       Text="--"
+                                       FontSize="22"
+                                       Style="{StaticResource PrimaryValueTextStyle}"
+                                       Margin="0,0,0,6" />
+                            <ProgressBar x:Name="GpuBar" Style="{StaticResource ThinProgressBarStyle}" Value="0" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Memory -->
+                <StackPanel Margin="0,0,0,9">
+                    <Grid Margin="0,0,0,5">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="内存" Style="{StaticResource WidgetTitleStyle}" FontSize="11" />
+                        <TextBlock x:Name="MemoryText"
+                                   Grid.Column="1"
+                                   HorizontalAlignment="Right"
+                                   FontSize="11"
+                                   Style="{StaticResource TabularBodyTextStyle}"
+                                   Text="0.0 / 0.0 GB (0%)" />
+                    </Grid>
+                    <ProgressBar x:Name="MemoryBar" Style="{StaticResource ThinProgressBarStyle}" Value="0" />
+                </StackPanel>
+
+                <!-- Network glass pill strip -->
+                <Border Style="{StaticResource InnerGlassPillStyle}" Padding="10,6">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="↓"
+                                       FontSize="12"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource SuccessBrush}"
+                                       Margin="0,0,5,0" />
+                            <TextBlock x:Name="DownloadText"
+                                       Text="0 B/s"
+                                       FontSize="11.5"
+                                       Style="{StaticResource TabularBodyTextStyle}"
+                                       Foreground="{DynamicResource PrimaryTextBrush}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <TextBlock Text="↑"
+                                       FontSize="12"
+                                       FontWeight="Bold"
+                                       Foreground="{DynamicResource UploadBrush}"
+                                       Margin="0,0,5,0" />
+                            <TextBlock x:Name="UploadText"
+                                       Text="0 B/s"
+                                       FontSize="11.5"
+                                       Style="{StaticResource TabularBodyTextStyle}"
+                                       Foreground="{DynamicResource PrimaryTextBrush}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
             </StackPanel>
-
-            <!-- Divider -->
-            <Border Height="1" Background="{DynamicResource TrackBackgroundBrush}" Margin="0,0,0,8" />
-
-            <!-- Network speeds -->
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="↓"
-                               FontSize="12"
-                               FontWeight="Bold"
-                               Foreground="{DynamicResource SuccessBrush}"
-                               Margin="0,0,5,0" />
-                    <TextBlock x:Name="DownloadText"
-                               Text="0 B/s"
-                               FontSize="12"
-                               Style="{StaticResource TabularBodyTextStyle}"
-                               Foreground="{DynamicResource PrimaryTextBrush}" />
-                </StackPanel>
-
-                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <TextBlock Text="↑"
-                               FontSize="12"
-                               FontWeight="Bold"
-                               Foreground="{DynamicResource UploadBrush}"
-                               Margin="0,0,5,0" />
-                    <TextBlock x:Name="UploadText"
-                               Text="0 B/s"
-                               FontSize="12"
-                               Style="{StaticResource TabularBodyTextStyle}"
-                               Foreground="{DynamicResource PrimaryTextBrush}" />
-                </StackPanel>
-            </Grid>
-        </StackPanel>
+        </Grid>
     </Border>
 </local:WidgetWindowBase>

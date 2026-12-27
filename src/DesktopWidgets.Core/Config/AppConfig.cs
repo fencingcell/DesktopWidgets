@@ -6,6 +6,7 @@ namespace DesktopWidgets.Core.Config;
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum WidgetTheme
 {
+    LiquidGlass,
     DarkFrost,
     LightFrost
 }
@@ -20,13 +21,15 @@ public sealed class WidgetPlacement
 
 public sealed class GeneralConfig
 {
+    public const int CurrentConfigVersion = 2;
     public const double MinCardWidth = 240.0;
     public const double MaxCardWidth = 360.0;
     public const double DefaultCardWidth = 280.0;
 
-    public WidgetTheme Theme { get; set; } = WidgetTheme.DarkFrost;
-    public string AccentHex { get; set; } = "#5CC8FF";
-    public double Opacity { get; set; } = 0.62;
+    public int ConfigVersion { get; set; } = 0;
+    public WidgetTheme Theme { get; set; } = WidgetTheme.LiquidGlass;
+    public string AccentHex { get; set; } = "#7DD3FC";
+    public double Opacity { get; set; } = 0.22;
     public bool EnableBackdropBlur { get; set; } = true;
     public double CardWidth { get; set; } = DefaultCardWidth;
     public bool LayoutLocked { get; set; } = false;
@@ -106,11 +109,20 @@ public sealed partial class AppConfig
         Battery ??= new BatteryConfig();
         CustomApis ??= [];
 
+        if (General.ConfigVersion < GeneralConfig.CurrentConfigVersion)
+        {
+            // Seamless upgrade from v1 dark opaque default to v2 Apple Liquid Glass default.
+            General.Theme = WidgetTheme.LiquidGlass;
+            General.Opacity = 0.22;
+            General.AccentHex = "#7DD3FC";
+            General.ConfigVersion = GeneralConfig.CurrentConfigVersion;
+        }
+
         General.Opacity = Math.Clamp(General.Opacity, 0.0, 0.90);
         General.CardWidth = Math.Clamp(General.CardWidth, GeneralConfig.MinCardWidth, GeneralConfig.MaxCardWidth);
         if (string.IsNullOrWhiteSpace(General.AccentHex) || !HexColorRegex().IsMatch(General.AccentHex))
         {
-            General.AccentHex = "#5CC8FF";
+            General.AccentHex = "#7DD3FC";
         }
 
         if (string.IsNullOrWhiteSpace(Weather.CityName))

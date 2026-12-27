@@ -54,7 +54,12 @@ public sealed class ConfigStore
                     throw new JsonException("Deserialized AppConfig was null.");
                 }
 
+                var prevVersion = parsed.General?.ConfigVersion ?? 0;
                 parsed.Normalize();
+                if (prevVersion < GeneralConfig.CurrentConfigVersion)
+                {
+                    TrySaveWithFallback(parsed);
+                }
                 return parsed;
             }
             catch (Exception ex)

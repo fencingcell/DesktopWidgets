@@ -82,8 +82,9 @@
                                 </Grid.RowDefinitions>
 
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="玻璃主题：" VerticalAlignment="Center" />
-                                <ComboBox x:Name="ThemeCombo" Grid.Row="0" Grid.Column="1" Width="180" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                    <ComboBoxItem Content="深烟灰玻璃 (DarkFrost)" Tag="DarkFrost" />
+                                <ComboBox x:Name="ThemeCombo" Grid.Row="0" Grid.Column="1" Width="210" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                    <ComboBoxItem Content="苹果液态玻璃 (LiquidGlass)" Tag="LiquidGlass" />
+                                    <ComboBoxItem Content="深烟灰磨砂 (DarkFrost)" Tag="DarkFrost" />
                                     <ComboBoxItem Content="浅色霜白 (LightFrost)" Tag="LightFrost" />
                                 </ComboBox>
 

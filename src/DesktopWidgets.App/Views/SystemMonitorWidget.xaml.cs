@@ -34,12 +34,12 @@ public partial class SystemMonitorWidget : WidgetWindowBase
 
         if (snapshot.GpuTemperatureCelsius.HasValue)
         {
-            GpuTempText.Text = $"{Math.Round(snapshot.GpuTemperatureCelsius.Value):0}°C";
-            GpuTempText.Visibility = Visibility.Visible;
+            GpuTempText.Text = $"{Math.Round(snapshot.GpuTemperatureCelsius.Value):0}°";
+            GpuTempPill.Visibility = Visibility.Visible;
         }
         else
         {
-            GpuTempText.Visibility = Visibility.Collapsed;
+            GpuTempPill.Visibility = Visibility.Collapsed;
         }
 
         MemoryText.Text = $"{snapshot.MemoryUsedGb:0.0} / {snapshot.MemoryTotalGb:0.0} GB ({Math.Round(snapshot.MemoryPercent):0}%)";

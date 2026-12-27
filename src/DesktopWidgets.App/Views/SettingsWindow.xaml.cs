@@ -66,7 +66,13 @@ public partial class SettingsWindow : Window
 
     private void BindDraftToUi()
     {
-        ThemeCombo.SelectedIndex = _draft.General.Theme == WidgetTheme.LightFrost ? 1 : 0;
+        ThemeCombo.SelectedIndex = _draft.General.Theme switch
+        {
+            WidgetTheme.LiquidGlass => 0,
+            WidgetTheme.DarkFrost => 1,
+            WidgetTheme.LightFrost => 2,
+            _ => 0
+        };
         AccentHexBox.Text = _draft.General.AccentHex;
         CardWidthSlider.Value = _draft.General.CardWidth;
         OpacitySlider.Value = _draft.General.Opacity;
@@ -395,7 +401,13 @@ public partial class SettingsWindow : Window
     {
         ApplyCurrentApiEditorToSelected();
 
-        _draft.General.Theme = ThemeCombo.SelectedIndex == 1 ? WidgetTheme.LightFrost : WidgetTheme.DarkFrost;
+        _draft.General.Theme = ThemeCombo.SelectedIndex switch
+        {
+            0 => WidgetTheme.LiquidGlass,
+            1 => WidgetTheme.DarkFrost,
+            2 => WidgetTheme.LightFrost,
+            _ => WidgetTheme.LiquidGlass
+        };
         _draft.General.AccentHex = AccentHexBox.Text.Trim();
         _draft.General.CardWidth = Math.Round(CardWidthSlider.Value);
         _draft.General.Opacity = Math.Round(OpacitySlider.Value, 2);

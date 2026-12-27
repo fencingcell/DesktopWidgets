@@ -26,7 +26,7 @@ public partial class BatteryWidget : WidgetWindowBase
     public void UpdateDevices(IReadOnlyList<WirelessDeviceBattery> devices, int lowThreshold, bool hideWhenEmpty)
     {
         _hideWhenEmpty = hideWhenEmpty;
-        CountText.Text = $"{devices.Count} 台设备";
+        CountText.Text = $"{devices.Count} 台";
 
         if (devices.Count == 0)
         {
@@ -39,7 +39,7 @@ public partial class BatteryWidget : WidgetWindowBase
         Opacity = 1;
         EmptyText.Visibility = Visibility.Collapsed;
 
-        var accent = TryFindResource("AccentBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.DeepSkyBlue;
+        var accent = TryFindResource("ProgressFillBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.DeepSkyBlue;
         var warn = TryFindResource("WarningBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Orange;
         var danger = TryFindResource("DangerBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.OrangeRed;
         var success = TryFindResource("SuccessBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.LightGreen;

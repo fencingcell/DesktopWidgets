@@ -4,59 +4,73 @@
                         xmlns:local="clr-namespace:DesktopWidgets.App.Views"
                         Title="CustomApiWidget">
     <Border x:Name="CardRootBorder" Style="{StaticResource CardRootBorderStyle}">
-        <StackPanel>
-            <Grid Margin="0,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+        <Grid>
+            <Border CornerRadius="7" Background="{StaticResource LiquidLensSheenBrush}" IsHitTestVisible="False" />
+            <Border VerticalAlignment="Top" Height="1" Margin="10,0" Background="{DynamicResource TopCausticBrush}" IsHitTestVisible="False" />
 
-                <TextBlock x:Name="TitleText"
-                           Grid.Column="0"
-                           Text="API"
-                           Style="{StaticResource WidgetTitleStyle}"
-                           Foreground="{DynamicResource PrimaryTextBrush}"
-                           FontSize="12" />
+            <StackPanel Margin="14,12">
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Ellipse x:Name="StaleDot"
-                             Width="6"
-                             Height="6"
-                             Fill="{DynamicResource WarningBrush}"
-                             Margin="0,0,5,0"
-                             Visibility="Collapsed" />
-                    <TextBlock x:Name="UpdatedText"
-                               Text="--:--"
-                               FontSize="10"
-                               Style="{StaticResource TabularBodyTextStyle}"
-                               Foreground="{DynamicResource MutedTextBrush}" />
-                </StackPanel>
-            </Grid>
+                    <TextBlock x:Name="TitleText"
+                               Grid.Column="0"
+                               Text="API"
+                               Style="{StaticResource PrimaryValueTextStyle}"
+                               FontSize="12" />
 
-            <ItemsControl x:Name="FieldsList">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Grid Margin="0,0,0,5">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0"
-                                       Text="{Binding Label}"
-                                       FontSize="11"
-                                       TextTrimming="CharacterEllipsis"
+                    <Border Grid.Column="1"
+                            CornerRadius="8"
+                            Background="{DynamicResource InnerPillBrush}"
+                            BorderBrush="{DynamicResource InnerPillBorderBrush}"
+                            BorderThickness="0.8"
+                            Padding="6,1"
+                            VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Ellipse x:Name="StaleDot"
+                                     Width="6"
+                                     Height="6"
+                                     Fill="{DynamicResource WarningBrush}"
+                                     Margin="0,0,5,0"
+                                     Visibility="Collapsed" />
+                            <TextBlock x:Name="UpdatedText"
+                                       Text="--:--"
+                                       FontSize="10"
                                        Style="{StaticResource TabularBodyTextStyle}"
-                                       Margin="0,0,8,0" />
-                            <TextBlock Grid.Column="1"
-                                       Text="{Binding FormattedValue}"
-                                       FontSize="12"
-                                       FontWeight="SemiBold"
-                                       Style="{StaticResource TabularBodyTextStyle}"
-                                       Foreground="{DynamicResource PrimaryTextBrush}" />
-                        </Grid>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </StackPanel>
+                                       Foreground="{DynamicResource MutedTextBrush}" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <ItemsControl x:Name="FieldsList">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Style="{StaticResource InnerGlassPillStyle}" Padding="9,6" Margin="0,0,0,5">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0"
+                                               Text="{Binding Label}"
+                                               FontSize="11"
+                                               TextTrimming="CharacterEllipsis"
+                                               Style="{StaticResource TabularBodyTextStyle}"
+                                               Margin="0,0,8,0" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding FormattedValue}"
+                                               FontSize="12"
+                                               FontWeight="SemiBold"
+                                               Style="{StaticResource TabularBodyTextStyle}"
+                                               Foreground="{DynamicResource PrimaryTextBrush}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Grid>
     </Border>
 </local:WidgetWindowBase>
