@@ -32,13 +32,13 @@ public sealed class WidgetManager : IDisposable
     private readonly TrayController _tray;
     private readonly CancellationTokenSource _cts = new();
 
-    private readonly DispatcherTimer _fastTimer;
     private readonly DispatcherTimer _backdropTimer;
     private readonly DispatcherTimer _fullscreenTimer;
     private readonly DispatcherTimer _batteryTimer;
     private readonly DispatcherTimer _weatherTimer;
     private readonly DispatcherTimer _customApiTimer;
     private readonly DispatcherTimer _deviceDebounceTimer;
+    private int _metricsIntervalSeconds = 1;
 
     private readonly Dictionary<string, CustomApiWidget> _customApiWidgets = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _customApiLastFetch = new(StringComparer.OrdinalIgnoreCase);
@@ -53,7 +53,6 @@ public sealed class WidgetManager : IDisposable
 
     private IReadOnlyList<WirelessDeviceBattery> _lastBatteryDevices = [];
     private WeatherSnapshot? _lastWeather;
-    private int _isSamplingMetrics;
     private int _isQueryingBattery;
     private int _isQueryingWeather;
     private bool _disposed;
@@ -100,11 +99,10 @@ public sealed class WidgetManager : IDisposable
         _tray.OpenSettingsRequested += OpenSettings;
         _tray.ExitRequested += () => WpfApp.Current.Shutdown();
 
-        _fastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _fastTimer.Tick += OnFastTimerTick;
+        _metricsIntervalSeconds = Math.Clamp(_config.General.SystemRefreshSeconds, 1, 10);
 
-        // Live wallpaper backdrop sampler (~12 FPS when CrystalLiquid GPU lens is active; 0 FPS when fullscreen).
-        _backdropTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(85) };
+        // Adaptive live wallpaper backdrop sampler (14 FPS while hovering/dragging, ~8 FPS idle, 0 FPS fullscreen).
+        _backdropTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
         _backdropTimer.Tick += OnBackdropTimerTick;
 
         _fullscreenTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -127,6 +125,7 @@ public sealed class WidgetManager : IDisposable
         };
 
         _mediaProvider.SessionChanged += OnMediaSessionChanged;
+        _scheduler.PauseStateChanged += (_, paused) => _systemMetricsProvider.SetPaused(paused);
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
     }
 
@@ -140,7 +139,7 @@ public sealed class WidgetManager : IDisposable
         ReconcileAllWidgets(forceDefaultStackIfUnset: true);
         _tray.SyncState(_config);
 
-        _fastTimer.Start();
+        _ = Task.Run(() => RunSteadyMetricsLoopAsync(_cts.Token));
         _backdropTimer.Start();
         _fullscreenTimer.Start();
         _batteryTimer.Start();
@@ -185,6 +184,7 @@ public sealed class WidgetManager : IDisposable
 
         _batteryTimer.Interval = TimeSpan.FromSeconds(_config.Battery.RefreshSeconds);
         _weatherTimer.Interval = TimeSpan.FromMinutes(_config.Weather.RefreshMinutes);
+        Volatile.Write(ref _metricsIntervalSeconds, Math.Clamp(_config.General.SystemRefreshSeconds, 1, 10));
 
         ReconcileAllWidgets(forceDefaultStackIfUnset: true);
         _tray.SyncState(_config);
@@ -466,6 +466,13 @@ public sealed class WidgetManager : IDisposable
         if (_disposed || _scheduler.IsPaused) return;
         if (_config.General.BackdropMode != GlassBackdropMode.CrystalLiquid) return;
 
+        var anyInteractive = GetAllOpenWidgets().Any(w => w.IsInteractiveActive);
+        var desiredMs = anyInteractive ? 66 : 125;
+        if ((int)_backdropTimer.Interval.TotalMilliseconds != desiredMs)
+        {
+            _backdropTimer.Interval = TimeSpan.FromMilliseconds(desiredMs);
+        }
+
         _backdropService.RequestCaptureAsync(action =>
         {
             if (!_disposed && WpfApp.Current?.Dispatcher is { HasShutdownStarted: false } disp)
@@ -482,12 +489,56 @@ public sealed class WidgetManager : IDisposable
         _deviceDebounceTimer.Start();
     }
 
-    private void OnFastTimerTick(object? sender, EventArgs e)
+    /// <summary>
+    /// Metronome-steady 1-second background heartbeat using PeriodicTimer.
+    /// Decoupled from WPF Background dispatcher queue and GPU driver wake latency.
+    /// </summary>
+    private async Task RunSteadyMetricsLoopAsync(CancellationToken ct)
     {
-        if (_scheduler.IsPaused) return;
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        var tickCounter = 0;
 
-        SampleAndPushSystemMetrics();
-        _mediaWidget?.TickInterpolatedProgress();
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            {
+                if (_scheduler.IsPaused) continue;
+
+                tickCounter++;
+                var interval = Math.Clamp(Volatile.Read(ref _metricsIntervalSeconds), 1, 10);
+                var sampleSystemNow = (tickCounter % interval) == 0;
+
+                SystemMetricsSnapshot? snap = null;
+                if (sampleSystemNow && _systemWidget is not null)
+                {
+                    try
+                    {
+                        snap = _systemMetricsProvider.Sample();
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Warn($"System metrics sample failed: {ex.Message}");
+                    }
+                }
+
+                if (!_disposed && WpfApp.Current?.Dispatcher is { HasShutdownStarted: false } disp)
+                {
+                    _ = disp.BeginInvoke(DispatcherPriority.Normal, () =>
+                    {
+                        if (snap is not null)
+                        {
+                            _systemWidget?.UpdateSnapshot(snap);
+                        }
+                        _mediaWidget?.TickInterpolatedProgress();
+                    });
+                }
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            AppLogger.Error("Steady metrics loop terminated unexpectedly", ex);
+        }
     }
 
     private void OnFullscreenTimerTick(object? sender, EventArgs e)
@@ -498,25 +549,17 @@ public sealed class WidgetManager : IDisposable
 
     private void SampleAndPushSystemMetrics()
     {
-        if (_systemWidget is null || Interlocked.CompareExchange(ref _isSamplingMetrics, 1, 0) != 0)
-        {
-            return;
-        }
-
+        if (_systemWidget is null) return;
         _ = Task.Run(() =>
         {
             try
             {
                 var snap = _systemMetricsProvider.Sample();
-                WpfApp.Current?.Dispatcher.BeginInvoke(() => _systemWidget?.UpdateSnapshot(snap));
+                WpfApp.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => _systemWidget?.UpdateSnapshot(snap));
             }
             catch (Exception ex)
             {
-                AppLogger.Warn($"System metrics tick failed: {ex.Message}");
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _isSamplingMetrics, 0);
+                AppLogger.Warn($"System metrics manual sample failed: {ex.Message}");
             }
         });
     }
@@ -704,7 +747,6 @@ public sealed class WidgetManager : IDisposable
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         _cts.Cancel();
 
-        _fastTimer.Stop();
         _backdropTimer.Stop();
         _fullscreenTimer.Stop();
         _batteryTimer.Stop();

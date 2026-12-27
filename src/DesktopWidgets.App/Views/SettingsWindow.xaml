@@ -230,6 +230,15 @@
 
                         <GroupBox Header="性能与系统集成">
                             <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,2,0,6">
+                                    <TextBlock Text="系统监测刷新频率：" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                    <ComboBox x:Name="SystemRefreshCombo" Width="130">
+                                        <ComboBoxItem Content="每 1 秒（推荐）" Tag="1" />
+                                        <ComboBoxItem Content="每 2 秒（更省电）" Tag="2" />
+                                        <ComboBoxItem Content="每 3 秒" Tag="3" />
+                                        <ComboBoxItem Content="每 5 秒" Tag="5" />
+                                    </ComboBox>
+                                </StackPanel>
                                 <CheckBox x:Name="PauseFullscreenCheck" Content="全屏游戏 / 全屏视频时自动休眠（暂停硬件轮询与重绘，零掉帧）" />
                                 <CheckBox x:Name="LaunchAtStartupCheck" Content="随 Windows 开机自动启动（写入当前用户注册表，无需管理员权限）" />
                                 <CheckBox x:Name="LayoutLockedCheck" Content="锁定卡片布局（防止误拖，保留鼠标液态光影与点击跳转交互）" />

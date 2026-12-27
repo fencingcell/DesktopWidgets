@@ -49,6 +49,7 @@ public sealed class GeneralConfig
     public double Opacity { get; set; } = 0.14;
     public bool EnableBackdropBlur { get; set; } = false;
     public double CardWidth { get; set; } = DefaultCardWidth;
+    public int SystemRefreshSeconds { get; set; } = 1;
     public bool LayoutLocked { get; set; } = false;
     public bool PauseInFullscreen { get; set; } = true;
     public bool LaunchAtStartup { get; set; } = false;
@@ -146,6 +147,7 @@ public sealed partial class AppConfig
 
         General.Opacity = Math.Clamp(General.Opacity, 0.0, 0.90);
         General.CardWidth = Math.Clamp(General.CardWidth, GeneralConfig.MinCardWidth, GeneralConfig.MaxCardWidth);
+        General.SystemRefreshSeconds = Math.Clamp(General.SystemRefreshSeconds, 1, 10);
         if (string.IsNullOrWhiteSpace(General.AccentHex) || !HexColorRegex().IsMatch(General.AccentHex))
         {
             General.AccentHex = "#7DD3FC";

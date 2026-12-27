@@ -44,6 +44,7 @@ public sealed class ConfigStoreTests : IDisposable
         var store = new ConfigStore(path);
         var cfg = AppConfig.CreateDefault();
         cfg.General.CardWidth = 999;
+        cfg.General.SystemRefreshSeconds = 0;
         cfg.General.Opacity = 1.5;
         cfg.General.AccentHex = "not-a-color";
         cfg.Weather.RefreshMinutes = 1;
@@ -53,6 +54,7 @@ public sealed class ConfigStoreTests : IDisposable
         var reloaded = store.Load();
 
         Assert.Equal(GeneralConfig.MaxCardWidth, reloaded.General.CardWidth);
+        Assert.Equal(1, reloaded.General.SystemRefreshSeconds);
         Assert.Equal(0.90, reloaded.General.Opacity);
         Assert.Equal("#7DD3FC", reloaded.General.AccentHex);
         Assert.Equal(5, reloaded.Weather.RefreshMinutes);

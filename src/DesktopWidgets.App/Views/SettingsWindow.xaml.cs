@@ -85,6 +85,14 @@ public partial class SettingsWindow : Window
         OpacitySlider.Value = _draft.General.Opacity;
         UpdateSliderLabels();
 
+        SystemRefreshCombo.SelectedIndex = _draft.General.SystemRefreshSeconds switch
+        {
+            1 => 0,
+            2 => 1,
+            3 => 2,
+            >= 5 => 3,
+            _ => 0
+        };
         PauseFullscreenCheck.IsChecked = _draft.General.PauseInFullscreen;
         LaunchAtStartupCheck.IsChecked = _draft.General.LaunchAtStartup;
         LayoutLockedCheck.IsChecked = _draft.General.LayoutLocked;
@@ -458,6 +466,14 @@ public partial class SettingsWindow : Window
         _draft.General.AccentHex = AccentHexBox.Text.Trim();
         _draft.General.CardWidth = Math.Round(CardWidthSlider.Value);
         _draft.General.Opacity = Math.Round(OpacitySlider.Value, 2);
+        _draft.General.SystemRefreshSeconds = SystemRefreshCombo.SelectedIndex switch
+        {
+            0 => 1,
+            1 => 2,
+            2 => 3,
+            3 => 5,
+            _ => 1
+        };
         _draft.General.PauseInFullscreen = PauseFullscreenCheck.IsChecked == true;
         _draft.General.LaunchAtStartup = LaunchAtStartupCheck.IsChecked == true;
         _draft.General.LayoutLocked = LayoutLockedCheck.IsChecked == true;

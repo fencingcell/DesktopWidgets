@@ -68,6 +68,7 @@ public abstract class WidgetWindowBase : Window
 
     public string WidgetId { get; }
     public bool IsUserDragging => _isDragging;
+    public bool IsInteractiveActive => _isDragging || _springLoopActive || IsMouseOver;
 
     public event Action<string, double, double>? PositionCommitted;
     public event Action<string, double>? CardHeightChanged;
