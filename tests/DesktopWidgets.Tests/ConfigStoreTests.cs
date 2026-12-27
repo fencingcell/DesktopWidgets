@@ -1,0 +1,72 @@
+using DesktopWidgets.Core.Config;
+using Xunit;
+
+namespace DesktopWidgets.Tests;
+
+public sealed class ConfigStoreTests : IDisposable
+{
+    private readonly string _tempDir;
+
+    public ConfigStoreTests()
+    {
+        _tempDir = Path.Combine(Path.GetTempPath(), "dw_tests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tempDir);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_tempDir, recursive: true); } catch { }
+    }
+
+    [Fact]
+    public void Load_WhenMissing_CreatesNormalizedDefaultConfig()
+    {
+        var path = Path.Combine(_tempDir, "config.json");
+        var store = new ConfigStore(path);
+
+        var cfg = store.Load();
+
+        Assert.True(File.Exists(path));
+        Assert.Equal(GeneralConfig.DefaultCardWidth, cfg.General.CardWidth);
+        Assert.Equal(WidgetTheme.DarkFrost, cfg.General.Theme);
+        Assert.False(cfg.General.LayoutLocked);
+        Assert.False(cfg.MediaWidget.ClickThroughWhenLocked);
+        Assert.True(cfg.SystemMonitor.ClickThroughWhenLocked);
+    }
+
+    [Fact]
+    public void SaveAndLoad_NormalizesOutOfRangeValues()
+    {
+        var path = Path.Combine(_tempDir, "config.json");
+        var store = new ConfigStore(path);
+        var cfg = AppConfig.CreateDefault();
+        cfg.General.CardWidth = 999;
+        cfg.General.Opacity = 1.5;
+        cfg.General.AccentHex = "not-a-color";
+        cfg.Weather.RefreshMinutes = 1;
+        cfg.CustomApis.Add(new CustomApiWidgetConfig { Title = "BTC", Url = "https://example.com", RefreshSeconds = 2 });
+
+        store.Save(cfg);
+        var reloaded = store.Load();
+
+        Assert.Equal(GeneralConfig.MaxCardWidth, reloaded.General.CardWidth);
+        Assert.Equal(0.90, reloaded.General.Opacity);
+        Assert.Equal("#5CC8FF", reloaded.General.AccentHex);
+        Assert.Equal(5, reloaded.Weather.RefreshMinutes);
+        Assert.Equal(10, reloaded.CustomApis[0].RefreshSeconds);
+    }
+
+    [Fact]
+    public void Load_WhenCorruptJson_BacksUpFileAndRecoversDefaults()
+    {
+        var path = Path.Combine(_tempDir, "config.json");
+        File.WriteAllText(path, "{ broken json !!!");
+        var store = new ConfigStore(path);
+
+        var cfg = store.Load();
+
+        Assert.True(File.Exists(path + ".bak"));
+        Assert.Equal("{ broken json !!!", File.ReadAllText(path + ".bak"));
+        Assert.Equal(280.0, cfg.General.CardWidth);
+    }
+}
