@@ -23,11 +23,11 @@
                                    FontWeight="Light"
                                    Style="{StaticResource PrimaryValueTextStyle}"
                                    VerticalAlignment="Center" />
-                        <TextBlock x:Name="IconGlyphText"
-                                   Text="☁"
-                                   FontSize="22"
-                                   Margin="6,0,0,3"
-                                   VerticalAlignment="Center" />
+                        <local:WeatherIconView x:Name="CurrentWeatherIcon"
+                                               Width="32"
+                                               Height="32"
+                                               Margin="6,0,0,1"
+                                               VerticalAlignment="Center" />
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -41,31 +41,33 @@
                                      Visibility="Collapsed"
                                      ToolTip="网络离线，当前显示缓存天气" />
                             <TextBlock x:Name="CityText"
-                                       Text="Shanghai"
-                                       FontSize="12.5"
+                                       Text="定位中..."
+                                       FontSize="13"
                                        FontWeight="SemiBold"
-                                       Style="{StaticResource PrimaryValueTextStyle}"
+                                       Style="{StaticResource TabularBodyTextStyle}"
+                                       Foreground="{DynamicResource PrimaryTextBrush}"
                                        TextTrimming="CharacterEllipsis"
                                        MaxWidth="115" />
                         </StackPanel>
                         <TextBlock x:Name="ConditionText"
                                    HorizontalAlignment="Right"
-                                   FontSize="11"
+                                   FontSize="11.5"
                                    Margin="0,2,0,0"
                                    Style="{StaticResource TabularBodyTextStyle}"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
                                    Text="加载天气中..." />
                         <TextBlock x:Name="HighLowText"
                                    HorizontalAlignment="Right"
-                                   FontSize="10"
+                                   FontSize="11"
                                    Margin="0,2,0,0"
                                    Style="{StaticResource TabularBodyTextStyle}"
-                                   Foreground="{DynamicResource MutedTextBrush}"
+                                   Foreground="{DynamicResource SecondaryTextBrush}"
                                    Text="湿度 --%" />
                     </StackPanel>
                 </Grid>
 
                 <!-- 4-slot upcoming forecast inside a frosted glass strip -->
-                <Border Style="{StaticResource InnerGlassPillStyle}" Padding="6,7">
+                <Border Style="{StaticResource InnerGlassPillStyle}" Padding="6,8">
                     <ItemsControl x:Name="HourlyList">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -76,16 +78,17 @@
                             <DataTemplate>
                                 <StackPanel HorizontalAlignment="Center">
                                     <TextBlock Text="{Binding TimeText}"
-                                               FontSize="10"
+                                               FontSize="11"
                                                HorizontalAlignment="Center"
                                                Style="{StaticResource TabularBodyTextStyle}"
-                                               Foreground="{DynamicResource MutedTextBrush}" />
-                                    <TextBlock Text="{Binding IconGlyph}"
-                                               FontSize="14"
-                                               HorizontalAlignment="Center"
-                                               Margin="0,2" />
+                                               Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    <local:WeatherIconView WeatherCode="{Binding WeatherCode}"
+                                                           Width="20"
+                                                           Height="20"
+                                                           HorizontalAlignment="Center"
+                                                           Margin="0,3" />
                                     <TextBlock Text="{Binding TempText}"
-                                               FontSize="11.5"
+                                               FontSize="12"
                                                FontWeight="SemiBold"
                                                HorizontalAlignment="Center"
                                                Style="{StaticResource TabularBodyTextStyle}"

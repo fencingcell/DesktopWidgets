@@ -1,13 +1,18 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Media3D;
+using System.Windows.Shapes;
 using System.Windows.Shell;
+using DesktopWidgets.App.Effects;
 using DesktopWidgets.App.Services;
 using DesktopWidgets.Core.Config;
 using DesktopWidgets.Core.Layout;
+using DesktopWidgets.Core.Services;
 using DesktopWidgets.Win32.Windowing;
 using Color = System.Windows.Media.Color;
 using FormsScreen = System.Windows.Forms.Screen;
@@ -18,10 +23,12 @@ public abstract class WidgetWindowBase : Window
 {
     private const int WmWindowPosChanging = 0x0046;
     private const int WmDeviceChange = 0x0219;
+    private const double BackdropPadPixels = 26.0;
 
     private HwndSource? _hwndSource;
     private IntPtr _hwnd;
     private DesktopPinGuard? _pinGuard;
+    private DesktopBackdropService? _backdropService;
     private Func<IReadOnlyList<WidgetRect>>? _siblingProvider;
 
     private GeneralConfig _general = new();
@@ -32,16 +39,38 @@ public abstract class WidgetWindowBase : Window
     private System.Windows.Point _dragStartScreenDip;
     private double _dragStartLeft;
     private double _dragStartTop;
+    private double _lastReportedHeight;
 
-    // Live Liquid Glass cursor light-refraction overlays
+    // GPU HLSL Liquid Glass Refraction Lens + Damped Spring Physics
+    private System.Windows.Shapes.Rectangle? _lensBackdropRect;
+    private ImageBrush? _lensBackdropBrush;
+    private LiquidGlassLensEffect? _lensEffect;
+    private RgbColor? _ambientGlowColor;
+
+    // Fallback specular light overlays (used in SoftBlur / HeavyAcrylic modes or if shader unavailable)
     private Border? _hoverSurfaceLight;
     private Border? _hoverRimLight;
     private RadialGradientBrush? _surfaceSpotlightBrush;
     private RadialGradientBrush? _rimSpotlightBrush;
+
     private ScaleTransform? _cardScaleTransform;
+    private TranslateTransform? _cardTranslateTransform;
+
+    private DampedSpring _springMouseX = new(0.5);
+    private DampedSpring _springMouseY = new(0.5);
+    private DampedSpring _springHover = new(0.0);
+    private DampedSpring _springPress = new(0.0);
+    private DampedSpring _springScale = new(1.0);
+    private DampedSpring _springPullX = new(0.0);
+    private DampedSpring _springPullY = new(0.0);
+    private bool _springLoopActive;
+    private long _lastSpringTick;
 
     public string WidgetId { get; }
+    public bool IsUserDragging => _isDragging;
+
     public event Action<string, double, double>? PositionCommitted;
+    public event Action<string, double>? CardHeightChanged;
     public event Action? DeviceHardwareChanged;
 
     protected virtual Border? CardBorderElement => FindName("CardRootBorder") as Border;
@@ -63,6 +92,8 @@ public abstract class WidgetWindowBase : Window
         Width = GeneralConfig.DefaultCardWidth;
         MinWidth = GeneralConfig.DefaultCardWidth;
         MaxWidth = GeneralConfig.DefaultCardWidth;
+        UseLayoutRounding = true;
+        SnapsToDevicePixels = true;
 
         WindowChrome.SetWindowChrome(this, new WindowChrome
         {
@@ -76,6 +107,8 @@ public abstract class WidgetWindowBase : Window
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         Closed += OnWindowClosed;
+        SizeChanged += OnCardSizeChanged;
+        LocationChanged += (_, _) => UpdateLensBackdropViewbox();
         MouseEnter += OnCardMouseEnter;
         MouseLeave += OnCardMouseLeave;
         MouseLeftButtonDown += OnCardMouseLeftButtonDown;
@@ -84,14 +117,26 @@ public abstract class WidgetWindowBase : Window
         MouseDoubleClick += OnCardMouseDoubleClick;
     }
 
-    public void AttachServices(DesktopPinGuard pinGuard, Func<IReadOnlyList<WidgetRect>> siblingProvider)
+    public void AttachServices(
+        DesktopPinGuard pinGuard,
+        DesktopBackdropService backdropService,
+        Func<IReadOnlyList<WidgetRect>> siblingProvider)
     {
         _pinGuard = pinGuard;
+        _backdropService = backdropService;
         _siblingProvider = siblingProvider;
+
+        _backdropService.BackdropUpdated += OnBackdropSourceUpdated;
         if (_hwnd != IntPtr.Zero)
         {
             _pinGuard.Register(_hwnd);
         }
+    }
+
+    public void SetLensAmbientGlow(RgbColor? color)
+    {
+        _ambientGlowColor = color;
+        SyncShaderUniforms();
     }
 
     public void ApplyPresentation(GeneralConfig general, WidgetPlacement placement)
@@ -109,6 +154,7 @@ public abstract class WidgetWindowBase : Window
             : (HasClickAction ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow);
 
         UpdateEditBorder(isEditMode);
+        UpdateLensVisualMode();
 
         if (_hwnd != IntPtr.Zero)
         {
@@ -131,8 +177,31 @@ public abstract class WidgetWindowBase : Window
         var (screens, primary) = GetScreenWorkAreasDip();
         var height = ActualHeight > 1 ? ActualHeight : 140;
         var (clampedL, clampedT) = WindowBoundsClamper.Clamp(left, top, Width, height, screens, primary);
+        BeginAnimation(TopProperty, null);
         Left = clampedL;
         Top = clampedT;
+        UpdateLensBackdropViewbox();
+    }
+
+    /// <summary>
+    /// Smoothly glides this card vertically out of the way (or back to rest) with a liquid ease
+    /// when a card above it dynamically grows or shrinks.
+    /// </summary>
+    public void AnimateTopTo(double targetTop)
+    {
+        if (Math.Abs(Top - targetTop) < 0.5) return;
+
+        var anim = new DoubleAnimation(Top, targetTop, TimeSpan.FromMilliseconds(240))
+        {
+            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.22 },
+            FillBehavior = FillBehavior.Stop
+        };
+        anim.Completed += (_, _) =>
+        {
+            Top = targetTop;
+            UpdateLensBackdropViewbox();
+        };
+        BeginAnimation(TopProperty, anim);
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -149,36 +218,79 @@ public abstract class WidgetWindowBase : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        InstallInteractiveLiquidLightLayers();
+        InstallLiquidGlassLayers();
         UpdateEditBorder(!_general.LayoutLocked);
+        UpdateLensVisualMode();
+        UpdateLensBackdropViewbox();
+
+        _lastReportedHeight = ActualHeight;
         if (_hwnd != IntPtr.Zero)
         {
             DesktopWindowHost.SendToBottom(_hwnd);
         }
     }
 
-    private void InstallInteractiveLiquidLightLayers()
+    private void OnCardSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_hoverSurfaceLight is not null) return;
+        SyncShaderUniforms();
+        UpdateLensBackdropViewbox();
+
+        if (IsLoaded && Math.Abs(e.NewSize.Height - _lastReportedHeight) >= 2.0)
+        {
+            _lastReportedHeight = e.NewSize.Height;
+            CardHeightChanged?.Invoke(WidgetId, e.NewSize.Height);
+        }
+    }
+
+    private void InstallLiquidGlassLayers()
+    {
+        if (_cardScaleTransform is not null) return;
 
         var cardBorder = CardBorderElement;
         if (cardBorder?.Child is not Grid rootGrid) return;
 
-        // Enable springy tactile press micro-scale on card body.
+        // Spring-driven elastic hover pull + press squash transform group.
         cardBorder.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
         _cardScaleTransform = new ScaleTransform(1.0, 1.0);
-        cardBorder.RenderTransform = _cardScaleTransform;
+        _cardTranslateTransform = new TranslateTransform(0.0, 0.0);
+        var group = new TransformGroup();
+        group.Children.Add(_cardScaleTransform);
+        group.Children.Add(_cardTranslateTransform);
+        cardBorder.RenderTransform = group;
 
-        // 1) Cursor-tracking internal liquid caustic spotlight.
+        // 1) True GPU HLSL Liquid Glass Refraction Lens layer (renders behind card UI content).
+        if (LiquidGlassLensEffect.IsSupported)
+        {
+            _lensEffect = new LiquidGlassLensEffect();
+            _lensBackdropBrush = new ImageBrush
+            {
+                Stretch = Stretch.Fill,
+                ViewboxUnits = BrushMappingMode.RelativeToBoundingBox
+            };
+            RenderOptions.SetBitmapScalingMode(_lensBackdropBrush, BitmapScalingMode.Linear);
+
+            _lensBackdropRect = new System.Windows.Shapes.Rectangle
+            {
+                Fill = _lensBackdropBrush,
+                Effect = _lensEffect,
+                IsHitTestVisible = false,
+                Margin = new Thickness(0),
+                Visibility = Visibility.Collapsed
+            };
+            System.Windows.Controls.Panel.SetZIndex(_lensBackdropRect, -20);
+            rootGrid.Children.Insert(0, _lensBackdropRect);
+        }
+
+        // 2) Fallback WPF cursor spotlight + rim highlight (active when SoftBlur / HeavyAcrylic or no wallpaper source).
         _surfaceSpotlightBrush = new RadialGradientBrush
         {
             Center = new System.Windows.Point(0.5, 0.5),
             GradientOrigin = new System.Windows.Point(0.5, 0.5),
-            RadiusX = 0.55,
-            RadiusY = 0.72
+            RadiusX = 0.52,
+            RadiusY = 0.70
         };
         _surfaceSpotlightBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x46, 255, 255, 255), 0.0));
-        _surfaceSpotlightBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x20, 165, 224, 255), 0.42));
+        _surfaceSpotlightBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x1E, 165, 224, 255), 0.44));
         _surfaceSpotlightBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 255, 255, 255), 1.0));
 
         _hoverSurfaceLight = new Border
@@ -191,7 +303,6 @@ public abstract class WidgetWindowBase : Window
         System.Windows.Controls.Panel.SetZIndex(_hoverSurfaceLight, 90);
         rootGrid.Children.Add(_hoverSurfaceLight);
 
-        // 2) Cursor-tracking refractive specular edge rim (lights up the glass border nearest cursor).
         _rimSpotlightBrush = new RadialGradientBrush
         {
             Center = new System.Windows.Point(0.5, 0.5),
@@ -207,7 +318,7 @@ public abstract class WidgetWindowBase : Window
         {
             BorderBrush = _rimSpotlightBrush,
             BorderThickness = new Thickness(1.6),
-            Margin = new Thickness(-1.2),
+            Margin = new Thickness(-1.3),
             IsHitTestVisible = false,
             Opacity = 0.0
         };
@@ -216,8 +327,191 @@ public abstract class WidgetWindowBase : Window
         rootGrid.Children.Add(_hoverRimLight);
     }
 
+    private void OnBackdropSourceUpdated()
+    {
+        UpdateLensVisualMode();
+        UpdateLensBackdropViewbox();
+    }
+
+    private bool IsGpuLensActive()
+        => _general.BackdropMode == GlassBackdropMode.CrystalLiquid &&
+           _lensBackdropRect is not null &&
+           _lensEffect is not null &&
+           _backdropService is { HasValidBackdrop: true };
+
+    private void UpdateLensVisualMode()
+    {
+        var border = CardBorderElement;
+        if (border is null) return;
+
+        if (IsGpuLensActive() && _lensBackdropRect is not null && _lensBackdropBrush is not null)
+        {
+            _lensBackdropBrush.ImageSource = _backdropService!.CurrentSource;
+            _lensBackdropRect.Visibility = Visibility.Visible;
+            // Let the GPU HLSL shader render the entire refracted glass lens + SDF rim cleanly!
+            border.Background = System.Windows.Media.Brushes.Transparent;
+            border.BorderThickness = new Thickness(0);
+            SyncShaderUniforms();
+        }
+        else
+        {
+            if (_lensBackdropRect is not null)
+            {
+                _lensBackdropRect.Visibility = Visibility.Collapsed;
+            }
+            border.SetResourceReference(Border.BackgroundProperty, "CardSurfaceBrush");
+            border.BorderThickness = new Thickness(1.3);
+            UpdateEditBorder(!_general.LayoutLocked);
+        }
+    }
+
+    private void UpdateLensBackdropViewbox()
+    {
+        if (!IsGpuLensActive() || _lensBackdropBrush is null || _backdropService is null) return;
+        if (ActualWidth < 8 || ActualHeight < 8) return;
+
+        var source = PresentationSource.FromVisual(this);
+        var toDevice = source?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
+
+        var topLeftPx = toDevice.Transform(new System.Windows.Point(Left, Top));
+        var sizePx = toDevice.Transform(new System.Windows.Point(Left + ActualWidth, Top + ActualHeight));
+        var cardW = Math.Max(1.0, sizePx.X - topLeftPx.X);
+        var cardH = Math.Max(1.0, sizePx.Y - topLeftPx.Y);
+
+        var pad = BackdropPadPixels;
+        var bx = _backdropService.OriginX;
+        var by = _backdropService.OriginY;
+        var bw = Math.Max(1.0, _backdropService.PixelWidth);
+        var bh = Math.Max(1.0, _backdropService.PixelHeight);
+
+        var vx = (topLeftPx.X - pad - bx) / bw;
+        var vy = (topLeftPx.Y - pad - by) / bh;
+        var vw = (cardW + 2.0 * pad) / bw;
+        var vh = (cardH + 2.0 * pad) / bh;
+
+        // Clamp safely inside [0,1]
+        vx = Math.Clamp(vx, 0.0, 0.99);
+        vy = Math.Clamp(vy, 0.0, 0.99);
+        vw = Math.Clamp(vw, 0.01, 1.0 - vx);
+        vh = Math.Clamp(vh, 0.01, 1.0 - vy);
+
+        _lensBackdropBrush.Viewbox = new Rect(vx, vy, vw, vh);
+
+        var marginNormX = Math.Clamp(pad / (cardW + 2.0 * pad), 0.02, 0.25);
+        var marginNormY = Math.Clamp(pad / (cardH + 2.0 * pad), 0.02, 0.25);
+
+        if (_lensEffect is not null)
+        {
+            var r = _ambientGlowColor?.R / 255.0 ?? 0.0;
+            var g = _ambientGlowColor?.G / 255.0 ?? 0.0;
+            _lensEffect.MarginAndGlowA = new Point4D(marginNormX, marginNormY, r, g);
+        }
+
+        SyncShaderUniforms();
+    }
+
+    private void SyncShaderUniforms()
+    {
+        if (_lensEffect is null) return;
+
+        var w = Math.Max(16.0, ActualWidth > 1 ? ActualWidth : Width);
+        var h = Math.Max(16.0, ActualHeight > 1 ? ActualHeight : 120);
+        _lensEffect.CardGeom = new Point4D(w, h, 20.0, 22.0);
+
+        _lensEffect.PointerState = new Point4D(
+            Math.Clamp(_springMouseX.Value, 0.0, 1.0),
+            Math.Clamp(_springMouseY.Value, 0.0, 1.0),
+            Math.Clamp(_springHover.Value, 0.0, 1.2),
+            Math.Clamp(_springPress.Value, 0.0, 1.2));
+
+        var isLight = _general.Theme == WidgetTheme.LightFrost ? 1.0 : 0.0;
+        var tintOpacity = _general.Theme == WidgetTheme.LiquidGlass
+            ? Math.Clamp(_general.Opacity, 0.0, 0.70)
+            : Math.Clamp(_general.Opacity + 0.12, 0.08, 0.85);
+
+        // Refraction scale (Snell rim bend in px) + RGB chromatic aberration intensity
+        _lensEffect.OpticalParams = new Point4D(18.0, 0.24, tintOpacity, isLight);
+
+        var b = _ambientGlowColor?.B / 255.0 ?? 0.0;
+        var ambStrength = _ambientGlowColor.HasValue ? 1.0 : 0.0;
+        var isEdit = _general.LayoutLocked ? 0.0 : 1.0;
+        _lensEffect.GlowAndState = new Point4D(b, ambStrength, isEdit, 0.0);
+    }
+
+    private void EnsureSpringLoopRunning()
+    {
+        if (_springLoopActive) return;
+        _springLoopActive = true;
+        _lastSpringTick = Stopwatch.GetTimestamp();
+        CompositionTarget.Rendering += OnSpringFrame;
+    }
+
+    private void OnSpringFrame(object? sender, EventArgs e)
+    {
+        var now = Stopwatch.GetTimestamp();
+        var dt = (double)(now - _lastSpringTick) / Stopwatch.Frequency;
+        _lastSpringTick = now;
+
+        _springMouseX.Step(dt, stiffness: 190, damping: 18);
+        _springMouseY.Step(dt, stiffness: 190, damping: 18);
+        _springHover.Step(dt, stiffness: 210, damping: 20);
+        _springPress.Step(dt, stiffness: 320, damping: 22);
+        _springScale.Step(dt, stiffness: 280, damping: 19);
+        _springPullX.Step(dt, stiffness: 180, damping: 17);
+        _springPullY.Step(dt, stiffness: 180, damping: 17);
+
+        if (_cardScaleTransform is not null)
+        {
+            _cardScaleTransform.ScaleX = _springScale.Value;
+            _cardScaleTransform.ScaleY = _springScale.Value;
+        }
+        if (_cardTranslateTransform is not null)
+        {
+            _cardTranslateTransform.X = _springPullX.Value;
+            _cardTranslateTransform.Y = _springPullY.Value;
+        }
+
+        if (IsGpuLensActive())
+        {
+            SyncShaderUniforms();
+            if (_hoverSurfaceLight is not null) _hoverSurfaceLight.Opacity = 0.0;
+            if (_hoverRimLight is not null) _hoverRimLight.Opacity = 0.0;
+        }
+        else if (_surfaceSpotlightBrush is not null && _rimSpotlightBrush is not null &&
+                 _hoverSurfaceLight is not null && _hoverRimLight is not null)
+        {
+            var pt = new System.Windows.Point(
+                Math.Clamp(_springMouseX.Value, 0.0, 1.0),
+                Math.Clamp(_springMouseY.Value, 0.0, 1.0));
+            _surfaceSpotlightBrush.Center = pt;
+            _surfaceSpotlightBrush.GradientOrigin = pt;
+            _rimSpotlightBrush.Center = pt;
+            _rimSpotlightBrush.GradientOrigin = pt;
+            var op = Math.Clamp(_springHover.Value, 0.0, 1.0);
+            _hoverSurfaceLight.Opacity = op;
+            _hoverRimLight.Opacity = op;
+        }
+
+        if (_springMouseX.IsAtRest() && _springMouseY.IsAtRest() &&
+            _springHover.IsAtRest() && _springPress.IsAtRest() &&
+            _springScale.IsAtRest() && _springPullX.IsAtRest() && _springPullY.IsAtRest())
+        {
+            CompositionTarget.Rendering -= OnSpringFrame;
+            _springLoopActive = false;
+        }
+    }
+
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        if (_springLoopActive)
+        {
+            CompositionTarget.Rendering -= OnSpringFrame;
+            _springLoopActive = false;
+        }
+        if (_backdropService is not null)
+        {
+            _backdropService.BackdropUpdated -= OnBackdropSourceUpdated;
+        }
         if (_hwnd != IntPtr.Zero)
         {
             _pinGuard?.Unregister(_hwnd);
@@ -245,16 +539,25 @@ public abstract class WidgetWindowBase : Window
 
     private void OnCardMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        UpdateLiquidLightPosition(e.GetPosition(this));
-        AnimateHoverOpacity(1.0, durationMs: 170);
+        var (nx, ny) = NormalizePointer(e.GetPosition(this));
+        _springMouseX.SnapTo(nx);
+        _springMouseY.SnapTo(ny);
+        _springHover.Target = 1.0;
+        _springScale.Target = 1.012;
+        UpdateElasticPull(nx, ny);
+        EnsureSpringLoopRunning();
         OnHoverStateChanged(true);
     }
 
     private void OnCardMouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        AnimateHoverOpacity(0.0, durationMs: 260);
-        AnimatePressScale(1.0, durationMs: 140);
+        _springHover.Target = 0.0;
+        _springPress.Target = 0.0;
+        _springScale.Target = 1.0;
+        _springPullX.Target = 0.0;
+        _springPullY.Target = 0.0;
         _isPointerDownForClick = false;
+        EnsureSpringLoopRunning();
         OnHoverStateChanged(false);
     }
 
@@ -271,7 +574,9 @@ public abstract class WidgetWindowBase : Window
             {
                 _isPointerDownForClick = true;
                 _dragStartScreenDip = GetCursorScreenDip(e);
-                AnimatePressScale(0.982, durationMs: 85);
+                _springPress.Target = 1.0;
+                _springScale.Target = 0.974;
+                EnsureSpringLoopRunning();
                 CaptureMouse();
                 e.Handled = true;
             }
@@ -282,6 +587,10 @@ public abstract class WidgetWindowBase : Window
         _dragStartScreenDip = GetCursorScreenDip(e);
         _dragStartLeft = Left;
         _dragStartTop = Top;
+        _springPullX.Target = 0.0;
+        _springPullY.Target = 0.0;
+        _springScale.Target = 1.015;
+        EnsureSpringLoopRunning();
         CaptureMouse();
         ApplyCurrentBackdrop(isDragging: true);
         e.Handled = true;
@@ -289,7 +598,14 @@ public abstract class WidgetWindowBase : Window
 
     private void OnCardMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        UpdateLiquidLightPosition(e.GetPosition(this));
+        var (nx, ny) = NormalizePointer(e.GetPosition(this));
+        _springMouseX.Target = nx;
+        _springMouseY.Target = ny;
+        if (!_isDragging)
+        {
+            UpdateElasticPull(nx, ny);
+        }
+        EnsureSpringLoopRunning();
 
         if (!_isDragging) return;
 
@@ -304,8 +620,10 @@ public abstract class WidgetWindowBase : Window
 
         var (screens, primary) = GetScreenWorkAreasDip();
         var (clampedL, clampedT) = WindowBoundsClamper.Clamp(snapped.Left, snapped.Top, Width, height, screens, primary);
+        BeginAnimation(TopProperty, null);
         Left = clampedL;
         Top = clampedT;
+        UpdateLensBackdropViewbox();
     }
 
     private void OnCardMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
@@ -314,7 +632,9 @@ public abstract class WidgetWindowBase : Window
         {
             _isPointerDownForClick = false;
             ReleaseMouseCapture();
-            AnimatePressScale(1.0, durationMs: 140);
+            _springPress.Target = 0.0;
+            _springScale.Target = IsMouseOver ? 1.012 : 1.0;
+            EnsureSpringLoopRunning();
 
             var current = GetCursorScreenDip(e);
             var dx = current.X - _dragStartScreenDip.X;
@@ -334,6 +654,8 @@ public abstract class WidgetWindowBase : Window
 
         _isDragging = false;
         ReleaseMouseCapture();
+        _springScale.Target = IsMouseOver ? 1.012 : 1.0;
+        EnsureSpringLoopRunning();
         ApplyCurrentBackdrop(isDragging: false);
         if (_hwnd != IntPtr.Zero)
         {
@@ -351,7 +673,6 @@ public abstract class WidgetWindowBase : Window
             return;
         }
 
-        // In edit mode, double-clicking still triggers the card's quick action cleanly.
         if (!_general.LayoutLocked && HasClickAction)
         {
             OnCardClicked();
@@ -359,41 +680,18 @@ public abstract class WidgetWindowBase : Window
         }
     }
 
-    private void UpdateLiquidLightPosition(System.Windows.Point localPos)
+    private (double Nx, double Ny) NormalizePointer(System.Windows.Point localPos)
     {
-        if (_surfaceSpotlightBrush is null || _rimSpotlightBrush is null) return;
         var w = Math.Max(1.0, ActualWidth);
         var h = Math.Max(1.0, ActualHeight);
-        var nx = Math.Clamp(localPos.X / w, 0.0, 1.0);
-        var ny = Math.Clamp(localPos.Y / h, 0.0, 1.0);
-        var pt = new System.Windows.Point(nx, ny);
-
-        _surfaceSpotlightBrush.Center = pt;
-        _surfaceSpotlightBrush.GradientOrigin = pt;
-        _rimSpotlightBrush.Center = pt;
-        _rimSpotlightBrush.GradientOrigin = pt;
+        return (Math.Clamp(localPos.X / w, 0.0, 1.0), Math.Clamp(localPos.Y / h, 0.0, 1.0));
     }
 
-    private void AnimateHoverOpacity(double target, int durationMs)
+    private void UpdateElasticPull(double nx, double ny)
     {
-        if (_hoverSurfaceLight is null || _hoverRimLight is null) return;
-        var anim = new DoubleAnimation(target, TimeSpan.FromMilliseconds(durationMs))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        _hoverSurfaceLight.BeginAnimation(OpacityProperty, anim);
-        _hoverRimLight.BeginAnimation(OpacityProperty, anim);
-    }
-
-    private void AnimatePressScale(double target, int durationMs)
-    {
-        if (_cardScaleTransform is null) return;
-        var anim = new DoubleAnimation(target, TimeSpan.FromMilliseconds(durationMs))
-        {
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-        };
-        _cardScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
-        _cardScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
+        // Subtle Apple Liquid Glass magnetic elasticity toward cursor (±3px).
+        _springPullX.Target = (nx - 0.5) * 5.0;
+        _springPullY.Target = (ny - 0.5) * 4.0;
     }
 
     private void UpdateEditBorder(bool isEditMode)
@@ -401,9 +699,13 @@ public abstract class WidgetWindowBase : Window
         var border = CardBorderElement;
         if (border is null) return;
 
-        border.SetResourceReference(
-            Border.BorderBrushProperty,
-            isEditMode ? "EditBorderBrush" : "CardBorderBrush");
+        if (!IsGpuLensActive())
+        {
+            border.SetResourceReference(
+                Border.BorderBrushProperty,
+                isEditMode ? "EditBorderBrush" : "CardBorderBrush");
+        }
+        SyncShaderUniforms();
     }
 
     private void ApplyCurrentBackdrop(bool isDragging)

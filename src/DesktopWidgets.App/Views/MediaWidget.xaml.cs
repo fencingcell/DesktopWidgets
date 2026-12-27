@@ -159,10 +159,12 @@ public partial class MediaWidget : WidgetWindowBase
         AlbumArtFrame.SetResourceReference(Border.BackgroundProperty, "InnerPillBrush");
         FallbackArtGlyph.Visibility = Visibility.Visible;
         AmbientGlowOverlay.Background = null;
+        SetLensAmbientGlow(null);
     }
 
     private void ApplyAmbientGlow(RgbColor? accent)
     {
+        SetLensAmbientGlow(accent);
         if (accent is null)
         {
             AmbientGlowOverlay.Background = null;

@@ -54,14 +54,14 @@
     <SolidColorBrush x:Key="ButtonHoverBrush" Color="#3AFFFFFF" />
     <SolidColorBrush x:Key="ButtonPressedBrush" Color="#54FFFFFF" />
 
-    <CornerRadius x:Key="CardCornerRadius">18</CornerRadius>
-    <CornerRadius x:Key="CardInnerCornerRadius">16.5</CornerRadius>
+    <CornerRadius x:Key="CardCornerRadius">20</CornerRadius>
+    <CornerRadius x:Key="CardInnerCornerRadius">18.5</CornerRadius>
 
     <DropShadowEffect x:Key="ReadableTextShadow"
                       ShadowDepth="1"
                       Direction="270"
-                      BlurRadius="7"
-                      Opacity="0.62"
+                      BlurRadius="5"
+                      Opacity="0.45"
                       Color="#000000" />
 
     <DropShadowEffect x:Key="AlbumArtShadow"
@@ -91,10 +91,12 @@
 
     <Style x:Key="WidgetTitleStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI" />
-        <Setter Property="FontSize" Value="10.5" />
+        <Setter Property="FontSize" Value="11" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}" />
         <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
+        <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
     </Style>
 
     <Style x:Key="PrimaryValueTextStyle" TargetType="TextBlock">
@@ -102,15 +104,19 @@
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
         <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+        <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
         <Setter Property="Effect" Value="{DynamicResource ReadableTextShadow}" />
     </Style>
 
+    <!-- Crisp small/body text: NO DropShadowEffect bitmap rasterization so humidity/time labels stay razor sharp -->
     <Style x:Key="TabularBodyTextStyle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="Segoe UI Variable Text, Microsoft YaHei UI, Segoe UI" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
         <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
-        <Setter Property="Effect" Value="{DynamicResource ReadableTextShadow}" />
+        <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
+        <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
     </Style>
 
     <!-- Apple Liquid Glass recessed pill progress bar -->

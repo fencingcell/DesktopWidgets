@@ -32,8 +32,8 @@ public static class ThemeManager
         var isCrystal = cfg.BackdropMode == GlassBackdropMode.CrystalLiquid;
         var accent = ParseColorOrDefault(cfg.AccentHex, Color.FromRgb(0x7D, 0xD3, 0xFC));
 
-        // Generous 18px Apple Liquid Glass super-rounded corners in Crystal mode; 8px native Win11 mask in Blur/Acrylic.
-        var radius = isCrystal ? 18.0 : 8.0;
+        // Generous 20px Apple Liquid Glass super-rounded corners in Crystal mode; 8px native Win11 mask in Blur/Acrylic.
+        var radius = isCrystal ? 20.0 : 8.0;
         resources["CardCornerRadius"] = new CornerRadius(radius);
         resources["CardInnerCornerRadius"] = new CornerRadius(Math.Max(6.0, radius - 1.5));
 

@@ -20,6 +20,7 @@ public sealed class WidgetManager : IDisposable
 {
     private readonly ConfigStore _configStore;
     private readonly DesktopPinGuard _pinGuard;
+    private readonly DesktopBackdropService _backdropService;
     private readonly FullscreenDetector _fullscreenDetector;
     private readonly AdaptivePollingScheduler _scheduler;
     private readonly Win32SystemMetricsProvider _systemMetricsProvider;
@@ -32,6 +33,7 @@ public sealed class WidgetManager : IDisposable
     private readonly CancellationTokenSource _cts = new();
 
     private readonly DispatcherTimer _fastTimer;
+    private readonly DispatcherTimer _backdropTimer;
     private readonly DispatcherTimer _fullscreenTimer;
     private readonly DispatcherTimer _batteryTimer;
     private readonly DispatcherTimer _weatherTimer;
@@ -40,6 +42,7 @@ public sealed class WidgetManager : IDisposable
 
     private readonly Dictionary<string, CustomApiWidget> _customApiWidgets = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _customApiLastFetch = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, double> _restingTops = new(StringComparer.OrdinalIgnoreCase);
 
     private AppConfig _config;
     private SystemMonitorWidget? _systemWidget;
@@ -70,6 +73,7 @@ public sealed class WidgetManager : IDisposable
                 disp.BeginInvoke(DispatcherPriority.Normal, action);
             }
         });
+        _backdropService = new DesktopBackdropService();
 
         _fullscreenDetector = new FullscreenDetector();
         _scheduler = new AdaptivePollingScheduler(_config.General.PauseInFullscreen);
@@ -99,6 +103,10 @@ public sealed class WidgetManager : IDisposable
         _fastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _fastTimer.Tick += OnFastTimerTick;
 
+        // Live wallpaper backdrop sampler (~12 FPS when CrystalLiquid GPU lens is active; 0 FPS when fullscreen).
+        _backdropTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(85) };
+        _backdropTimer.Tick += OnBackdropTimerTick;
+
         _fullscreenTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _fullscreenTimer.Tick += OnFullscreenTimerTick;
 
@@ -127,11 +135,13 @@ public sealed class WidgetManager : IDisposable
         AppLogger.Info($"DesktopWidgets starting. Config path: {_configStore.ConfigPath}");
         ThemeManager.ApplyToResources(WpfApp.Current.Resources, _config.General);
         _pinGuard.Start();
+        _backdropService.EnsureStaticFallbackLoaded();
 
         ReconcileAllWidgets(forceDefaultStackIfUnset: true);
         _tray.SyncState(_config);
 
         _fastTimer.Start();
+        _backdropTimer.Start();
         _fullscreenTimer.Start();
         _batteryTimer.Start();
         _weatherTimer.Start();
@@ -365,6 +375,7 @@ public sealed class WidgetManager : IDisposable
             if (placement.Left.HasValue && placement.Top.HasValue)
             {
                 w.MoveClamped(placement.Left.Value, placement.Top.Value);
+                _restingTops[w.WidgetId] = w.Top;
             }
             else if (computeDefaultsForUnset)
             {
@@ -380,6 +391,7 @@ public sealed class WidgetManager : IDisposable
             {
                 if (!stack.TryGetValue(w.WidgetId, out var pos)) continue;
                 w.MoveClamped(pos.Left, pos.Top);
+                _restingTops[w.WidgetId] = w.Top;
                 var placement = GetPlacementForWidget(w.WidgetId);
                 if (placement is not null)
                 {
@@ -406,8 +418,9 @@ public sealed class WidgetManager : IDisposable
     private T CreateWidget<T>(Func<T> factory) where T : WidgetWindowBase
     {
         var widget = factory();
-        widget.AttachServices(_pinGuard, () => GetAllOpenWidgets().Select(w => w.GetCurrentRect()).ToList());
+        widget.AttachServices(_pinGuard, _backdropService, () => GetAllOpenWidgets().Select(w => w.GetCurrentRect()).ToList());
         widget.PositionCommitted += OnWidgetPositionCommitted;
+        widget.CardHeightChanged += OnWidgetHeightChanged;
         widget.DeviceHardwareChanged += OnDeviceHardwareChanged;
         return widget;
     }
@@ -419,7 +432,47 @@ public sealed class WidgetManager : IDisposable
 
         placement.Left = left;
         placement.Top = top;
+        _restingTops[widgetId] = top;
         _configStore.Save(_config);
+    }
+
+    private void OnWidgetHeightChanged(string widgetId, double newHeight)
+    {
+        if (_disposed) return;
+        var openWidgets = GetAllOpenWidgets();
+        if (openWidgets.Count < 2) return;
+        if (openWidgets.Any(w => w.IsUserDragging)) return;
+
+        var (_, primary) = openWidgets[0].GetScreenWorkAreasDip();
+        var rects = openWidgets.Select(w => w.GetCurrentRect()).ToList();
+
+        // Ensure every open widget has a resting Top anchor.
+        foreach (var r in rects)
+        {
+            _restingTops.TryAdd(r.Id, r.Top);
+        }
+
+        var adjustments = VerticalCollisionResolver.Resolve(widgetId, rects, _restingTops, primary);
+        foreach (var adj in adjustments)
+        {
+            var target = openWidgets.FirstOrDefault(w =>
+                string.Equals(w.WidgetId, adj.WidgetId, StringComparison.OrdinalIgnoreCase));
+            target?.AnimateTopTo(adj.NewTop);
+        }
+    }
+
+    private void OnBackdropTimerTick(object? sender, EventArgs e)
+    {
+        if (_disposed || _scheduler.IsPaused) return;
+        if (_config.General.BackdropMode != GlassBackdropMode.CrystalLiquid) return;
+
+        _backdropService.RequestCaptureAsync(action =>
+        {
+            if (!_disposed && WpfApp.Current?.Dispatcher is { HasShutdownStarted: false } disp)
+            {
+                disp.BeginInvoke(DispatcherPriority.Background, action);
+            }
+        });
     }
 
     private void OnDeviceHardwareChanged()
@@ -652,6 +705,7 @@ public sealed class WidgetManager : IDisposable
         _cts.Cancel();
 
         _fastTimer.Stop();
+        _backdropTimer.Stop();
         _fullscreenTimer.Stop();
         _batteryTimer.Stop();
         _weatherTimer.Stop();
@@ -666,6 +720,7 @@ public sealed class WidgetManager : IDisposable
 
         _tray.Dispose();
         _pinGuard.Dispose();
+        _backdropService.Dispose();
         _mediaProvider.Dispose();
         _systemMetricsProvider.Dispose();
         _cts.Dispose();

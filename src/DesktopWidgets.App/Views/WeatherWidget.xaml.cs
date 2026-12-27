@@ -5,7 +5,7 @@ namespace DesktopWidgets.App.Views;
 
 public partial class WeatherWidget : WidgetWindowBase
 {
-    public sealed record HourlyRow(string TimeText, string IconGlyph, string TempText);
+    public sealed record HourlyRow(string TimeText, int WeatherCode, string TempText);
 
     public event Action? OpenWeatherSiteRequested;
     protected override bool HasClickAction => true;
@@ -24,9 +24,9 @@ public partial class WeatherWidget : WidgetWindowBase
         {
             CityText.Text = fallbackCity;
             TempText.Text = "--°";
-            IconGlyphText.Text = "☁";
+            CurrentWeatherIcon.WeatherCode = 2;
             ConditionText.Text = "等待联网刷新";
-            HighLowText.Text = "Open-Meteo";
+            HighLowText.Text = "湿度 --%";
             StaleDot.Visibility = Visibility.Visible;
             HourlyList.ItemsSource = null;
             return;
@@ -34,16 +34,16 @@ public partial class WeatherWidget : WidgetWindowBase
 
         CityText.Text = snapshot.CityName;
         TempText.Text = $"{Math.Round(snapshot.TemperatureCelsius):0}°";
-        IconGlyphText.Text = snapshot.IconGlyph;
+        CurrentWeatherIcon.WeatherCode = snapshot.WeatherCode;
         ConditionText.Text = $"{snapshot.ConditionText} · 体感 {Math.Round(snapshot.ApparentTemperatureCelsius):0}°";
-        HighLowText.Text = $"H {Math.Round(snapshot.TodayMaxCelsius):0}°  L {Math.Round(snapshot.TodayMinCelsius):0}° · 湿 {snapshot.HumidityPercent}%";
+        HighLowText.Text = $"最高 {Math.Round(snapshot.TodayMaxCelsius):0}°  最低 {Math.Round(snapshot.TodayMinCelsius):0}° · 湿度 {snapshot.HumidityPercent}%";
         StaleDot.Visibility = snapshot.IsStale ? Visibility.Visible : Visibility.Collapsed;
 
         HourlyList.ItemsSource = snapshot.UpcomingHours
             .Take(4)
             .Select(h => new HourlyRow(
                 h.Time.LocalDateTime.ToString("HH:mm"),
-                h.IconGlyph,
+                h.WeatherCode,
                 $"{Math.Round(h.TemperatureCelsius):0}°"))
             .ToList();
     }
