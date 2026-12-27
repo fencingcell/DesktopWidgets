@@ -1,0 +1,15 @@
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+TestResults/
+publish/
+artifacts/
+
+# OS / Editor
+Thumbs.db
+desktop.ini
+.DS_Store
