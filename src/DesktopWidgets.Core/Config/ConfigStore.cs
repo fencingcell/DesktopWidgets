@@ -13,7 +13,7 @@ public sealed class ConfigStore
 
     private readonly object _gate = new();
 
-    public string ConfigPath { get; }
+    public string ConfigPath { get; private set; }
 
     public ConfigStore(string? explicitPath = null)
     {
@@ -41,7 +41,7 @@ public sealed class ConfigStore
             if (!File.Exists(ConfigPath))
             {
                 var created = AppConfig.CreateDefault();
-                SaveInternal(created);
+                TrySaveWithFallback(created);
                 return created;
             }
 
@@ -62,7 +62,7 @@ public sealed class ConfigStore
                 AppLogger.Warn($"ConfigStore failed to parse '{ConfigPath}': {ex.Message}. Backing up and regenerating defaults.");
                 TryBackupCorruptFile();
                 var fallback = AppConfig.CreateDefault();
-                SaveInternal(fallback);
+                TrySaveWithFallback(fallback);
                 return fallback;
             }
         }
@@ -74,22 +74,42 @@ public sealed class ConfigStore
         lock (_gate)
         {
             config.Normalize();
-            SaveInternal(config);
+            TrySaveWithFallback(config);
         }
     }
 
-    private void SaveInternal(AppConfig config)
+    private void TrySaveWithFallback(AppConfig config)
     {
-        var dir = Path.GetDirectoryName(ConfigPath);
+        try
+        {
+            SaveInternal(ConfigPath, config);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+        {
+            var fallbackPath = Path.Combine(AppContext.BaseDirectory, "config.json");
+            if (!string.Equals(ConfigPath, fallbackPath, StringComparison.OrdinalIgnoreCase))
+            {
+                AppLogger.Warn($"Cannot write config to '{ConfigPath}' ({ex.Message}); falling back to portable path '{fallbackPath}'.");
+                ConfigPath = fallbackPath;
+                SaveInternal(ConfigPath, config);
+                return;
+            }
+            throw;
+        }
+    }
+
+    private static void SaveInternal(string path, AppConfig config)
+    {
+        var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrWhiteSpace(dir))
         {
             Directory.CreateDirectory(dir);
         }
 
         var json = JsonSerializer.Serialize(config, SerializerOptions);
-        var tempPath = ConfigPath + ".tmp";
+        var tempPath = path + ".tmp";
         File.WriteAllText(tempPath, json);
-        File.Move(tempPath, ConfigPath, overwrite: true);
+        File.Move(tempPath, path, overwrite: true);
     }
 
     private void TryBackupCorruptFile()

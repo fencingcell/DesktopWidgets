@@ -1,0 +1,73 @@
+using System.Windows;
+using System.Windows.Media;
+using DesktopWidgets.Core.Models;
+
+namespace DesktopWidgets.App.Views;
+
+public partial class BatteryWidget : WidgetWindowBase
+{
+    public sealed class BatteryRowViewModel
+    {
+        public string IconGlyph { get; init; } = "\uE702";
+        public string Name { get; init; } = string.Empty;
+        public int Percentage { get; init; }
+        public string PercentText => $"{Percentage}%";
+        public Visibility ChargingVisibility { get; init; } = Visibility.Collapsed;
+        public System.Windows.Media.Brush LevelBrush { get; init; } = System.Windows.Media.Brushes.DeepSkyBlue;
+    }
+
+    private bool _hideWhenEmpty;
+
+    public BatteryWidget() : base("battery")
+    {
+        InitializeComponent();
+    }
+
+    public void UpdateDevices(IReadOnlyList<WirelessDeviceBattery> devices, int lowThreshold, bool hideWhenEmpty)
+    {
+        _hideWhenEmpty = hideWhenEmpty;
+        CountText.Text = $"{devices.Count} 台设备";
+
+        if (devices.Count == 0)
+        {
+            DevicesList.ItemsSource = null;
+            EmptyText.Visibility = Visibility.Visible;
+            Opacity = _hideWhenEmpty ? 0 : 1;
+            return;
+        }
+
+        Opacity = 1;
+        EmptyText.Visibility = Visibility.Collapsed;
+
+        var accent = TryFindResource("AccentBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.DeepSkyBlue;
+        var warn = TryFindResource("WarningBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Orange;
+        var danger = TryFindResource("DangerBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.OrangeRed;
+        var success = TryFindResource("SuccessBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.LightGreen;
+
+        var rows = devices.Select(d => new BatteryRowViewModel
+        {
+            IconGlyph = MapCategoryGlyph(d.Category),
+            Name = d.Name,
+            Percentage = d.Percentage,
+            ChargingVisibility = d.IsCharging == true ? Visibility.Visible : Visibility.Collapsed,
+            LevelBrush = d.IsCharging == true
+                ? success
+                : d.Percentage <= 10
+                    ? danger
+                    : d.Percentage <= lowThreshold
+                        ? warn
+                        : accent
+        }).ToList();
+
+        DevicesList.ItemsSource = rows;
+    }
+
+    private static string MapCategoryGlyph(WirelessDeviceCategory category) => category switch
+    {
+        WirelessDeviceCategory.Headphones => "\uE7F6",
+        WirelessDeviceCategory.Mouse => "\uE962",
+        WirelessDeviceCategory.Keyboard => "\uE765",
+        WirelessDeviceCategory.Gamepad => "\uE7FC",
+        _ => "\uE702"
+    };
+}

@@ -23,30 +23,47 @@ public static class AppLogger
 
     private static void Write(string level, string message)
     {
+        var line = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [{level}] {message}{Environment.NewLine}";
         try
         {
             lock (Gate)
             {
-                var dir = Path.GetDirectoryName(_logPath);
-                if (!string.IsNullOrWhiteSpace(dir))
-                {
-                    Directory.CreateDirectory(dir);
-                }
-
-                if (File.Exists(_logPath) && new FileInfo(_logPath).Length > MaxLogBytes)
-                {
-                    var oldPath = _logPath + ".old";
-                    File.Move(_logPath, oldPath, overwrite: true);
-                }
-
-                var line = $"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [{level}] {message}{Environment.NewLine}";
-                File.AppendAllText(_logPath, line);
+                WriteLineToPath(_logPath, line);
             }
         }
         catch
         {
-            // Logging must never destabilize desktop widgets.
+            try
+            {
+                lock (Gate)
+                {
+                    var fallbackPath = Path.Combine(AppContext.BaseDirectory, "logs", "app.log");
+                    WriteLineToPath(fallbackPath, line);
+                    _logPath = fallbackPath;
+                }
+            }
+            catch
+            {
+                // Logging must never destabilize desktop widgets.
+            }
         }
+    }
+
+    private static void WriteLineToPath(string path, string line)
+    {
+        var dir = Path.GetDirectoryName(path);
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        if (File.Exists(path) && new FileInfo(path).Length > MaxLogBytes)
+        {
+            var oldPath = path + ".old";
+            File.Move(path, oldPath, overwrite: true);
+        }
+
+        File.AppendAllText(path, line);
     }
 
     private static string ResolveDefaultLogPath()

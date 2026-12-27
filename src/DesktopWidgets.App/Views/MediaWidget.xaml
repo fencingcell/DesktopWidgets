@@ -1,0 +1,130 @@
+<local:WidgetWindowBase x:Class="DesktopWidgets.App.Views.MediaWidget"
+                        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                        xmlns:local="clr-namespace:DesktopWidgets.App.Views"
+                        Title="MediaWidget">
+    <Border x:Name="CardRootBorder" Style="{StaticResource CardRootBorderStyle}" Padding="12,11">
+        <Grid>
+            <!-- Idle placeholder -->
+            <StackPanel x:Name="IdlePanel"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Margin="0,12"
+                        Visibility="Visible">
+                <TextBlock Text="♪"
+                           FontSize="15"
+                           Foreground="{DynamicResource AccentBrush}"
+                           Margin="0,0,8,0"
+                           VerticalAlignment="Center" />
+                <TextBlock Text="暂无正在播放的媒体"
+                           FontSize="12"
+                           Style="{StaticResource TabularBodyTextStyle}"
+                           Foreground="{DynamicResource MutedTextBrush}"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+
+            <!-- Active media layout -->
+            <Grid x:Name="ActivePanel" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="60" />
+                    <ColumnDefinition Width="12" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Album artwork -->
+                <Border Grid.Column="0"
+                        Width="60"
+                        Height="60"
+                        CornerRadius="8"
+                        Background="{DynamicResource AccentSoftBrush}"
+                        ClipToBounds="True"
+                        VerticalAlignment="Center">
+                    <Grid>
+                        <TextBlock x:Name="FallbackArtGlyph"
+                                   Text="♪"
+                                   FontSize="24"
+                                   Foreground="{DynamicResource AccentBrush}"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center" />
+                        <Image x:Name="AlbumArtImage"
+                               Stretch="UniformToFill"
+                               RenderOptions.BitmapScalingMode="HighQuality" />
+                    </Grid>
+                </Border>
+
+                <!-- Metadata + progress + transport controls -->
+                <Grid Grid.Column="2" VerticalAlignment="Center">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock x:Name="TitleText"
+                               Grid.Row="0"
+                               FontSize="13"
+                               TextTrimming="CharacterEllipsis"
+                               Style="{StaticResource PrimaryValueTextStyle}"
+                               Text="歌曲名称" />
+
+                    <TextBlock x:Name="ArtistText"
+                               Grid.Row="1"
+                               Margin="0,1,0,6"
+                               FontSize="11"
+                               TextTrimming="CharacterEllipsis"
+                               Style="{StaticResource TabularBodyTextStyle}"
+                               Text="歌手" />
+
+                    <ProgressBar x:Name="ProgressBarTrack"
+                                 Grid.Row="2"
+                                 Height="3"
+                                 Margin="0,0,0,5"
+                                 Style="{StaticResource ThinProgressBarStyle}"
+                                 Value="0" />
+
+                    <Grid Grid.Row="3">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock x:Name="TimelineText"
+                                   Grid.Column="0"
+                                   FontSize="10"
+                                   VerticalAlignment="Center"
+                                   Style="{StaticResource TabularBodyTextStyle}"
+                                   Foreground="{DynamicResource MutedTextBrush}"
+                                   Text="00:00 / 00:00" />
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="PrevButton"
+                                    Style="{StaticResource GhostIconButtonStyle}"
+                                    ToolTip="上一首"
+                                    Click="OnPrevClick">
+                                <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Text="&#xE892;" />
+                            </Button>
+                            <Button x:Name="PlayPauseButton"
+                                    Style="{StaticResource GhostIconButtonStyle}"
+                                    Margin="2,0"
+                                    ToolTip="播放 / 暂停"
+                                    Click="OnPlayPauseClick">
+                                <TextBlock x:Name="PlayPauseGlyph"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="12"
+                                           Text="&#xE768;" />
+                            </Button>
+                            <Button x:Name="NextButton"
+                                    Style="{StaticResource GhostIconButtonStyle}"
+                                    ToolTip="下一首"
+                                    Click="OnNextClick">
+                                <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="11" Text="&#xE893;" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</local:WidgetWindowBase>

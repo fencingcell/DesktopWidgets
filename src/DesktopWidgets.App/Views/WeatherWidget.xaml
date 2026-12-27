@@ -1,0 +1,95 @@
+<local:WidgetWindowBase x:Class="DesktopWidgets.App.Views.WeatherWidget"
+                        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                        xmlns:local="clr-namespace:DesktopWidgets.App.Views"
+                        Title="WeatherWidget">
+    <Border x:Name="CardRootBorder" Style="{StaticResource CardRootBorderStyle}">
+        <StackPanel>
+            <!-- Top current weather -->
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="TempText"
+                               Text="--°"
+                               FontSize="30"
+                               Style="{StaticResource PrimaryValueTextStyle}"
+                               VerticalAlignment="Center" />
+                    <TextBlock x:Name="IconGlyphText"
+                               Text="☁"
+                               FontSize="20"
+                               Margin="6,0,0,2"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Ellipse x:Name="StaleDot"
+                                 Width="6"
+                                 Height="6"
+                                 Fill="{DynamicResource WarningBrush}"
+                                 Margin="0,0,5,0"
+                                 VerticalAlignment="Center"
+                                 Visibility="Collapsed"
+                                 ToolTip="网络离线，当前显示缓存天气" />
+                        <TextBlock x:Name="CityText"
+                                   Text="Shanghai"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   MaxWidth="115" />
+                    </StackPanel>
+                    <TextBlock x:Name="ConditionText"
+                               HorizontalAlignment="Right"
+                               FontSize="11"
+                               Margin="0,2,0,0"
+                               Style="{StaticResource TabularBodyTextStyle}"
+                               Text="加载天气中..." />
+                    <TextBlock x:Name="HighLowText"
+                               HorizontalAlignment="Right"
+                               FontSize="10"
+                               Margin="0,2,0,0"
+                               Style="{StaticResource TabularBodyTextStyle}"
+                               Foreground="{DynamicResource MutedTextBrush}"
+                               Text="湿度 --%" />
+                </StackPanel>
+            </Grid>
+
+            <Border Height="1" Background="{DynamicResource TrackBackgroundBrush}" Margin="0,0,0,8" />
+
+            <!-- 4-slot upcoming forecast -->
+            <ItemsControl x:Name="HourlyList">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <UniformGrid Rows="1" Columns="4" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel HorizontalAlignment="Center">
+                            <TextBlock Text="{Binding TimeText}"
+                                       FontSize="10"
+                                       HorizontalAlignment="Center"
+                                       Style="{StaticResource TabularBodyTextStyle}"
+                                       Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBlock Text="{Binding IconGlyph}"
+                                       FontSize="13"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,2" />
+                            <TextBlock Text="{Binding TempText}"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       HorizontalAlignment="Center"
+                                       Style="{StaticResource TabularBodyTextStyle}"
+                                       Foreground="{DynamicResource PrimaryTextBrush}" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </StackPanel>
+    </Border>
+</local:WidgetWindowBase>
