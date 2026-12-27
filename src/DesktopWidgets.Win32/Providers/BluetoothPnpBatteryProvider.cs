@@ -1,18 +1,21 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using DesktopWidgets.Core.Logging;
 using DesktopWidgets.Core.Models;
 using DesktopWidgets.Core.Providers;
 using DesktopWidgets.Core.Services;
-using Windows.Devices.Enumeration;
 
 namespace DesktopWidgets.Win32.Providers;
 
 /// <summary>
-/// Reads Windows native Bluetooth battery percentage (DEVPKEY_Bluetooth_Battery) via CfgMgr32,
-/// cross-referenced with WinRT DeviceInformation AEP connection state so disconnected devices are filtered out.
+/// Pure Win32 CfgMgr32 Bluetooth battery provider.
+/// Two-pass scan across BTHENUM / BTHLE / BTHLEDEVICE:
+///   Pass 1 identifies currently connected Bluetooth containers via DEVPKEY_Device_IsConnected.
+///   Pass 2 reads DEVPKEY_Bluetooth_Battery across sibling profile nodes (e.g. System-class Hands-Free AG)
+///   and joins them by DEVPKEY_Device_ContainerId so headphones/mice/keyboards report live battery accurately.
 /// </summary>
-public sealed class BluetoothPnpBatteryProvider : IBatteryProvider
+public sealed partial class BluetoothPnpBatteryProvider : IBatteryProvider
 {
     public string ProviderName => "BluetoothPnp";
     public int Priority => 60;
@@ -23,6 +26,7 @@ public sealed class BluetoothPnpBatteryProvider : IBatteryProvider
     private const uint CM_LOCATE_DEVNODE_NORMAL = 0x00000000;
     private const uint DEVPROP_TYPE_BYTE = 0x00000003;
     private const uint DEVPROP_TYPE_GUID = 0x0000000D;
+    private const uint DEVPROP_TYPE_BOOLEAN = 0x00000011;
     private const uint DEVPROP_TYPE_STRING = 0x00000012;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -36,6 +40,12 @@ public sealed class BluetoothPnpBatteryProvider : IBatteryProvider
     {
         fmtid = new Guid("104EA319-6EE2-4701-BD47-8DDBF425BBE5"),
         pid = 2
+    };
+
+    private static readonly DEVPROPKEY DEVPKEY_Device_IsConnected = new()
+    {
+        fmtid = new Guid("83DA6326-97A6-4088-9453-A1923F573B29"),
+        pid = 15
     };
 
     private static readonly DEVPROPKEY DEVPKEY_Device_ContainerId = new()
@@ -74,131 +84,185 @@ public sealed class BluetoothPnpBatteryProvider : IBatteryProvider
         ref uint propertyBufferSize,
         uint ulFlags);
 
-    private sealed record ConnectedBtContainer(Guid ContainerId, string Name, string Address);
-
-    public async Task<IReadOnlyList<WirelessDeviceBattery>> QueryAsync(CancellationToken ct = default)
+    private sealed class ContainerScanState
     {
-        var connected = await GetConnectedBluetoothContainersAsync(ct).ConfigureAwait(false);
-        if (connected.Count == 0)
-        {
-            return [];
-        }
+        public Guid ContainerId { get; init; }
+        public string Name { get; set; } = string.Empty;
+        public string MacAddress { get; set; } = string.Empty;
+        public bool IsConnected { get; set; }
+        public int? BatteryPercent { get; set; }
+    }
 
+    public Task<IReadOnlyList<WirelessDeviceBattery>> QueryAsync(CancellationToken ct = default)
+    {
+        var containers = ScanBluetoothContainers(ct);
         var now = DateTimeOffset.UtcNow;
-        var results = new Dictionary<Guid, WirelessDeviceBattery>();
+        var results = new List<WirelessDeviceBattery>();
 
-        foreach (var enumerator in new[] { "BTHENUM", "BTHLE", "BTHLEDEVICE" })
+        foreach (var state in containers.Values)
         {
-            ct.ThrowIfCancellationRequested();
-            foreach (var devId in EnumeratePresentDeviceIds(enumerator))
+            if (!state.IsConnected || !state.BatteryPercent.HasValue)
             {
-                if (CM_Locate_DevNodeW(out var devInst, devId, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS)
-                {
-                    continue;
-                }
-
-                var battery = TryReadByteProperty(devInst, DEVPKEY_Bluetooth_Battery);
-                if (battery is null || battery.Value > 100)
-                {
-                    continue;
-                }
-
-                var containerId = TryReadGuidProperty(devInst, DEVPKEY_Device_ContainerId);
-                if (containerId is null || !connected.TryGetValue(containerId.Value, out var btInfo))
-                {
-                    continue;
-                }
-
-                var name = !string.IsNullOrWhiteSpace(btInfo.Name)
-                    ? btInfo.Name
-                    : (TryReadStringProperty(devInst, DEVPKEY_Device_FriendlyName)
-                       ?? TryReadStringProperty(devInst, DEVPKEY_Device_DeviceDesc)
-                       ?? "Bluetooth Device");
-
-                var hwKey = !string.IsNullOrWhiteSpace(btInfo.Address)
-                    ? btInfo.Address
-                    : containerId.Value.ToString("N");
-
-                results[containerId.Value] = new WirelessDeviceBattery(
-                    DeviceId: $"bt:{containerId.Value:N}",
-                    Name: name,
-                    Category: BatteryAggregator.GuessCategoryFromName(name),
-                    Percentage: battery.Value,
-                    IsCharging: null,
-                    SourceProvider: ProviderName,
-                    LastUpdatedUtc: now,
-                    HardwareKey: hwKey);
+                continue;
             }
+
+            var name = !string.IsNullOrWhiteSpace(state.Name) ? state.Name : "Bluetooth Device";
+            var hwKey = !string.IsNullOrWhiteSpace(state.MacAddress) ? state.MacAddress : state.ContainerId.ToString("N");
+
+            results.Add(new WirelessDeviceBattery(
+                DeviceId: $"bt:{state.ContainerId:N}",
+                Name: name,
+                Category: BatteryAggregator.GuessCategoryFromName(name),
+                Percentage: state.BatteryPercent.Value,
+                IsCharging: null,
+                SourceProvider: ProviderName,
+                LastUpdatedUtc: now,
+                HardwareKey: hwKey));
         }
 
-        return results.Values.ToList();
+        return Task.FromResult<IReadOnlyList<WirelessDeviceBattery>>(results);
     }
 
-    public async Task<IReadOnlyList<WirelessDiagnosticEntry>> DiagnoseAsync(CancellationToken ct = default)
+    public Task<IReadOnlyList<WirelessDiagnosticEntry>> DiagnoseAsync(CancellationToken ct = default)
     {
+        var containers = ScanBluetoothContainers(ct);
         var list = new List<WirelessDiagnosticEntry>();
-        var connected = await GetConnectedBluetoothContainersAsync(ct).ConfigureAwait(false);
-        var queried = (await QueryAsync(ct).ConfigureAwait(false)).ToDictionary(x => x.DeviceId, StringComparer.OrdinalIgnoreCase);
 
-        foreach (var item in connected.Values)
+        foreach (var state in containers.Values.OrderByDescending(c => c.IsConnected).ThenBy(c => c.Name))
         {
-            var id = $"bt:{item.ContainerId:N}";
-            if (queried.TryGetValue(id, out var bat))
+            var id = $"bt:{state.ContainerId:N}";
+            var name = !string.IsNullOrWhiteSpace(state.Name) ? state.Name : "Bluetooth Device";
+            var status = (state.IsConnected, state.BatteryPercent.HasValue) switch
             {
-                list.Add(new WirelessDiagnosticEntry(id, item.Name, ProviderName, "已连接 (PnP 电量可读)", item.Address, bat.Percentage));
-            }
-            else
-            {
-                list.Add(new WirelessDiagnosticEntry(id, item.Name, ProviderName, "已连接 (未上报 PnP 电量)", item.Address, null));
-            }
+                (true, true) => "已连接 (PnP 电量可读)",
+                (true, false) => "已连接 (设备未上报 PnP 电量)",
+                (false, true) => "已配对未连接 (历史缓存电量)",
+                _ => "已配对 (未连接)"
+            };
+
+            list.Add(new WirelessDiagnosticEntry(
+                DeviceId: id,
+                Name: name,
+                SourceProvider: ProviderName,
+                StatusSummary: status,
+                VidPid: string.IsNullOrWhiteSpace(state.MacAddress) ? "-" : state.MacAddress,
+                Percentage: state.IsConnected ? state.BatteryPercent : null));
         }
 
-        return list;
+        return Task.FromResult<IReadOnlyList<WirelessDiagnosticEntry>>(list);
     }
 
-    private static async Task<Dictionary<Guid, ConnectedBtContainer>> GetConnectedBluetoothContainersAsync(CancellationToken ct)
+    private static Dictionary<Guid, ContainerScanState> ScanBluetoothContainers(CancellationToken ct)
     {
-        var map = new Dictionary<Guid, ConnectedBtContainer>();
+        var containers = new Dictionary<Guid, ContainerScanState>();
+
         try
         {
-            const string aqs =
-                "(System.Devices.Aep.ProtocolId:=\"{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}\" OR " +
-                "System.Devices.Aep.ProtocolId:=\"{bb7bb05e-5972-42b5-94fc-76eaa7084d49}\") AND " +
-                "System.Devices.Aep.IsConnected:=System.StructuredQueryType.Boolean#True";
-
-            string[] props =
-            [
-                "System.Devices.ContainerId",
-                "System.Devices.Aep.DeviceAddress",
-                "System.Devices.Aep.IsConnected"
-            ];
-
-            var devices = await DeviceInformation.FindAllAsync(aqs, props, DeviceInformationKind.AssociationEndpoint)
-                .AsTask(ct).ConfigureAwait(false);
-
-            foreach (var dev in devices)
+            foreach (var enumerator in new[] { "BTHENUM", "BTHLE", "BTHLEDEVICE" })
             {
-                if (!dev.Properties.TryGetValue("System.Devices.ContainerId", out var cidObj) || cidObj is not Guid cid || cid == Guid.Empty)
+                ct.ThrowIfCancellationRequested();
+                foreach (var devId in EnumeratePresentDeviceIds(enumerator))
                 {
-                    continue;
-                }
+                    if (CM_Locate_DevNodeW(out var devInst, devId, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS)
+                    {
+                        continue;
+                    }
 
-                var addr = dev.Properties.TryGetValue("System.Devices.Aep.DeviceAddress", out var addrObj)
-                    ? addrObj?.ToString() ?? string.Empty
-                    : string.Empty;
+                    var containerId = TryReadGuidProperty(devInst, DEVPKEY_Device_ContainerId);
+                    if (containerId is null || containerId.Value == Guid.Empty)
+                    {
+                        continue;
+                    }
 
-                if (!map.ContainsKey(cid) || string.IsNullOrWhiteSpace(map[cid].Name))
-                {
-                    map[cid] = new ConnectedBtContainer(cid, dev.Name?.Trim() ?? string.Empty, addr);
+                    if (!containers.TryGetValue(containerId.Value, out var state))
+                    {
+                        state = new ContainerScanState { ContainerId = containerId.Value };
+                        containers[containerId.Value] = state;
+                    }
+
+                    var isPrimaryDeviceNode = devId.Contains(@"\DEV_", StringComparison.OrdinalIgnoreCase);
+
+                    if (TryReadBoolProperty(devInst, DEVPKEY_Device_IsConnected) == true)
+                    {
+                        state.IsConnected = true;
+                    }
+
+                    var bat = TryReadByteProperty(devInst, DEVPKEY_Bluetooth_Battery);
+                    if (bat is <= 100)
+                    {
+                        state.BatteryPercent = bat.Value;
+                    }
+
+                    var friendly = TryReadStringProperty(devInst, DEVPKEY_Device_FriendlyName);
+                    if (!string.IsNullOrWhiteSpace(friendly))
+                    {
+                        // Prefer the primary DEV_ node's clean friendly name (e.g. "WH-1000XM5" over "WH-1000XM5 Avrcp 传输").
+                        if (isPrimaryDeviceNode || string.IsNullOrWhiteSpace(state.Name))
+                        {
+                            state.Name = CleanBluetoothProfileSuffix(friendly);
+                        }
+                    }
+                    else if (string.IsNullOrWhiteSpace(state.Name))
+                    {
+                        var desc = TryReadStringProperty(devInst, DEVPKEY_Device_DeviceDesc);
+                        if (!string.IsNullOrWhiteSpace(desc) && !desc.Contains("枚举器") && !desc.Contains("HID"))
+                        {
+                            state.Name = desc;
+                        }
+                    }
+
+                    if (string.IsNullOrWhiteSpace(state.MacAddress))
+                    {
+                        var match = MacHexRegex().Match(devId);
+                        if (match.Success)
+                        {
+                            state.MacAddress = FormatMac(match.Groups[1].Value);
+                        }
+                    }
                 }
             }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
-            AppLogger.Warn($"Bluetooth AEP enumeration failed: {ex.Message}");
+            AppLogger.Warn($"BluetoothPnpBatteryProvider CfgMgr32 scan failed: {ex.Message}");
         }
 
-        return map;
+        // Remove internal/empty entries without any real name or battery.
+        foreach (var key in containers.Keys.ToList())
+        {
+            var s = containers[key];
+            if (string.IsNullOrWhiteSpace(s.Name) && !s.BatteryPercent.HasValue)
+            {
+                containers.Remove(key);
+            }
+        }
+
+        return containers;
+    }
+
+    private static string CleanBluetoothProfileSuffix(string raw)
+    {
+        var cleaned = raw.Trim();
+        string[] suffixes = [" Hands-Free AG", " Avrcp 传输", " Avrcp Transport", " Stereo"];
+        foreach (var s in suffixes)
+        {
+            if (cleaned.EndsWith(s, StringComparison.OrdinalIgnoreCase))
+            {
+                cleaned = cleaned[..^s.Length].Trim();
+            }
+        }
+        return cleaned;
+    }
+
+    private static string FormatMac(string hex12)
+    {
+        if (hex12.Length != 12) return hex12.ToUpperInvariant();
+        var upper = hex12.ToUpperInvariant();
+        return $"{upper[0..2]}:{upper[2..4]}:{upper[4..6]}:{upper[6..8]}:{upper[8..10]}:{upper[10..12]}";
     }
 
     private static IReadOnlyList<string> EnumeratePresentDeviceIds(string enumerator)
@@ -243,6 +307,19 @@ public sealed class BluetoothPnpBatteryProvider : IBatteryProvider
         return null;
     }
 
+    private static bool? TryReadBoolProperty(uint devInst, DEVPROPKEY key)
+    {
+        var k = key;
+        uint size = 1;
+        var buf = new byte[1];
+        if (CM_Get_DevNode_PropertyW(devInst, ref k, out var type, buf, ref size, 0) == CR_SUCCESS &&
+            type == DEVPROP_TYPE_BOOLEAN && size >= 1)
+        {
+            return buf[0] != 0;
+        }
+        return null;
+    }
+
     private static Guid? TryReadGuidProperty(uint devInst, DEVPROPKEY key)
     {
         var k = key;
@@ -271,4 +348,7 @@ public sealed class BluetoothPnpBatteryProvider : IBatteryProvider
 
         return Encoding.Unicode.GetString(buf).TrimEnd('\0').Trim();
     }
+
+    [GeneratedRegex(@"DEV_([0-9A-Fa-f]{12})")]
+    private static partial Regex MacHexRegex();
 }

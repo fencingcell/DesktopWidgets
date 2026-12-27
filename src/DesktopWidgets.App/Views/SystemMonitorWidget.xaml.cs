@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Windows;
+using DesktopWidgets.Core.Logging;
 using DesktopWidgets.Core.Models;
 using DesktopWidgets.Core.Services;
 
@@ -6,9 +8,30 @@ namespace DesktopWidgets.App.Views;
 
 public partial class SystemMonitorWidget : WidgetWindowBase
 {
+    protected override bool HasClickAction => true;
+
     public SystemMonitorWidget() : base("system")
     {
         InitializeComponent();
+        ToolTip = "点击打开 Windows 任务管理器";
+    }
+
+    protected override void OnHoverStateChanged(bool isHovered)
+    {
+        GpuNameText.Visibility = isHovered ? Visibility.Collapsed : Visibility.Visible;
+        HoverHintText.Visibility = isHovered ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    protected override void OnCardClicked()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"Launch Task Manager failed: {ex.Message}");
+        }
     }
 
     public void UpdateSnapshot(SystemMetricsSnapshot snapshot)

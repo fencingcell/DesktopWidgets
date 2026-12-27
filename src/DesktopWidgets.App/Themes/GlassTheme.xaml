@@ -54,11 +54,14 @@
     <SolidColorBrush x:Key="ButtonHoverBrush" Color="#3AFFFFFF" />
     <SolidColorBrush x:Key="ButtonPressedBrush" Color="#54FFFFFF" />
 
+    <CornerRadius x:Key="CardCornerRadius">18</CornerRadius>
+    <CornerRadius x:Key="CardInnerCornerRadius">16.5</CornerRadius>
+
     <DropShadowEffect x:Key="ReadableTextShadow"
                       ShadowDepth="1"
                       Direction="270"
-                      BlurRadius="6"
-                      Opacity="0.48"
+                      BlurRadius="7"
+                      Opacity="0.62"
                       Color="#000000" />
 
     <DropShadowEffect x:Key="AlbumArtShadow"
@@ -68,12 +71,12 @@
                       Opacity="0.42"
                       Color="#000000" />
 
-    <!-- Outer Liquid Glass shell (matches Win11 DWMWCP_ROUND 8px anti-aliased mask cleanly) -->
+    <!-- Outer Liquid Glass shell (dynamic 18px Apple super-rounded in Crystal mode, 8px in Blur/Acrylic) -->
     <Style x:Key="CardRootBorderStyle" TargetType="Border">
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="{DynamicResource CardCornerRadius}" />
         <Setter Property="Background" Value="{DynamicResource CardSurfaceBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1.2" />
+        <Setter Property="BorderThickness" Value="1.3" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
     </Style>

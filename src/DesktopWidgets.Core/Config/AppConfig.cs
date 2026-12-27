@@ -19,18 +19,35 @@ public sealed class WidgetPlacement
     public bool ClickThroughWhenLocked { get; set; } = true;
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GlassBackdropMode
+{
+    CrystalLiquid,
+    SoftBlur,
+    HeavyAcrylic
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum WeatherSiteProvider
+{
+    MsnWeather,
+    ChinaWeather,
+    Windy
+}
+
 public sealed class GeneralConfig
 {
-    public const int CurrentConfigVersion = 2;
+    public const int CurrentConfigVersion = 3;
     public const double MinCardWidth = 240.0;
     public const double MaxCardWidth = 360.0;
     public const double DefaultCardWidth = 280.0;
 
     public int ConfigVersion { get; set; } = 0;
     public WidgetTheme Theme { get; set; } = WidgetTheme.LiquidGlass;
+    public GlassBackdropMode BackdropMode { get; set; } = GlassBackdropMode.CrystalLiquid;
     public string AccentHex { get; set; } = "#7DD3FC";
-    public double Opacity { get; set; } = 0.22;
-    public bool EnableBackdropBlur { get; set; } = true;
+    public double Opacity { get; set; } = 0.14;
+    public bool EnableBackdropBlur { get; set; } = false;
     public double CardWidth { get; set; } = DefaultCardWidth;
     public bool LayoutLocked { get; set; } = false;
     public bool PauseInFullscreen { get; set; } = true;
@@ -44,7 +61,9 @@ public sealed class MediaConfig
 
 public sealed class WeatherConfig
 {
-    public string CityName { get; set; } = "Shanghai";
+    public bool AutoDetectLocation { get; set; } = true;
+    public WeatherSiteProvider ClickTargetSite { get; set; } = WeatherSiteProvider.MsnWeather;
+    public string CityName { get; set; } = "定位中...";
     public double Latitude { get; set; } = 31.2304;
     public double Longitude { get; set; } = 121.4737;
     public int RefreshMinutes { get; set; } = 20;
@@ -81,10 +100,10 @@ public sealed class CustomApiWidgetConfig
 public sealed partial class AppConfig
 {
     public GeneralConfig General { get; set; } = new();
-    public WidgetPlacement SystemMonitor { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = true };
+    public WidgetPlacement SystemMonitor { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = false };
     public WidgetPlacement MediaWidget { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = false };
-    public WidgetPlacement BatteryWidget { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = true };
-    public WidgetPlacement WeatherWidget { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = true };
+    public WidgetPlacement BatteryWidget { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = false };
+    public WidgetPlacement WeatherWidget { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = false };
     public MediaConfig Media { get; set; } = new();
     public WeatherConfig Weather { get; set; } = new();
     public BatteryConfig Battery { get; set; } = new();
@@ -111,10 +130,17 @@ public sealed partial class AppConfig
 
         if (General.ConfigVersion < GeneralConfig.CurrentConfigVersion)
         {
-            // Seamless upgrade from v1 dark opaque default to v2 Apple Liquid Glass default.
+            // Upgrade v1/v2 configs to v3 Crystal Liquid Glass + interactive hover/click + IP auto-location.
             General.Theme = WidgetTheme.LiquidGlass;
-            General.Opacity = 0.22;
+            General.BackdropMode = GlassBackdropMode.CrystalLiquid;
+            General.EnableBackdropBlur = false;
+            General.Opacity = 0.14;
             General.AccentHex = "#7DD3FC";
+            SystemMonitor.ClickThroughWhenLocked = false;
+            MediaWidget.ClickThroughWhenLocked = false;
+            BatteryWidget.ClickThroughWhenLocked = false;
+            WeatherWidget.ClickThroughWhenLocked = false;
+            Weather.AutoDetectLocation = true;
             General.ConfigVersion = GeneralConfig.CurrentConfigVersion;
         }
 

@@ -5,8 +5,8 @@
                         Title="CustomApiWidget">
     <Border x:Name="CardRootBorder" Style="{StaticResource CardRootBorderStyle}">
         <Grid>
-            <Border CornerRadius="7" Background="{StaticResource LiquidLensSheenBrush}" IsHitTestVisible="False" />
-            <Border VerticalAlignment="Top" Height="1" Margin="10,0" Background="{DynamicResource TopCausticBrush}" IsHitTestVisible="False" />
+            <Border CornerRadius="{DynamicResource CardInnerCornerRadius}" Background="{StaticResource LiquidLensSheenBrush}" IsHitTestVisible="False" />
+            <Border VerticalAlignment="Top" Height="1" Margin="16,0" Background="{DynamicResource TopCausticBrush}" IsHitTestVisible="False" />
 
             <StackPanel Margin="14,12">
                 <Grid Margin="0,0,0,8">

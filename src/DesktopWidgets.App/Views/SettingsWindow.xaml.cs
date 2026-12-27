@@ -66,6 +66,13 @@ public partial class SettingsWindow : Window
 
     private void BindDraftToUi()
     {
+        BackdropModeCombo.SelectedIndex = _draft.General.BackdropMode switch
+        {
+            GlassBackdropMode.CrystalLiquid => 0,
+            GlassBackdropMode.SoftBlur => 1,
+            GlassBackdropMode.HeavyAcrylic => 2,
+            _ => 0
+        };
         ThemeCombo.SelectedIndex = _draft.General.Theme switch
         {
             WidgetTheme.LiquidGlass => 0,
@@ -78,11 +85,18 @@ public partial class SettingsWindow : Window
         OpacitySlider.Value = _draft.General.Opacity;
         UpdateSliderLabels();
 
-        BackdropBlurCheck.IsChecked = _draft.General.EnableBackdropBlur;
         PauseFullscreenCheck.IsChecked = _draft.General.PauseInFullscreen;
         LaunchAtStartupCheck.IsChecked = _draft.General.LaunchAtStartup;
         LayoutLockedCheck.IsChecked = _draft.General.LayoutLocked;
 
+        AutoDetectLocationCheck.IsChecked = _draft.Weather.AutoDetectLocation;
+        WeatherSiteCombo.SelectedIndex = _draft.Weather.ClickTargetSite switch
+        {
+            WeatherSiteProvider.MsnWeather => 0,
+            WeatherSiteProvider.ChinaWeather => 1,
+            WeatherSiteProvider.Windy => 2,
+            _ => 0
+        };
         CitySearchBox.Text = _draft.Weather.CityName;
         WeatherCityNameBox.Text = _draft.Weather.CityName;
         WeatherLatBox.Text = _draft.Weather.Latitude.ToString("0.####", CultureInfo.InvariantCulture);
@@ -129,6 +143,31 @@ public partial class SettingsWindow : Window
         if (sender is System.Windows.Controls.Button btn && btn.Tag is string hex)
         {
             AccentHexBox.Text = hex;
+        }
+    }
+
+    private async void OnDetectIpLocationClick(object sender, RoutedEventArgs e)
+    {
+        DetectIpButton.IsEnabled = false;
+        StatusFooterText.Text = "正在根据本机公网 IP 自动识别所在城市...";
+        try
+        {
+            var loc = await _manager.DetectCurrentIpLocationAsync();
+            if (loc is null)
+            {
+                StatusFooterText.Text = "IP 定位暂时超时，请稍后再试或使用下方手动搜索。";
+                return;
+            }
+
+            WeatherCityNameBox.Text = loc.Name;
+            WeatherLatBox.Text = loc.Latitude.ToString("0.####", CultureInfo.InvariantCulture);
+            WeatherLonBox.Text = loc.Longitude.ToString("0.####", CultureInfo.InvariantCulture);
+            CitySearchBox.Text = loc.Name;
+            StatusFooterText.Text = $"已识别当前位置：{loc.DisplayName} ({loc.Latitude:0.##}, {loc.Longitude:0.##})";
+        }
+        finally
+        {
+            DetectIpButton.IsEnabled = true;
         }
     }
 
@@ -401,6 +440,14 @@ public partial class SettingsWindow : Window
     {
         ApplyCurrentApiEditorToSelected();
 
+        _draft.General.BackdropMode = BackdropModeCombo.SelectedIndex switch
+        {
+            0 => GlassBackdropMode.CrystalLiquid,
+            1 => GlassBackdropMode.SoftBlur,
+            2 => GlassBackdropMode.HeavyAcrylic,
+            _ => GlassBackdropMode.CrystalLiquid
+        };
+        _draft.General.EnableBackdropBlur = _draft.General.BackdropMode != GlassBackdropMode.CrystalLiquid;
         _draft.General.Theme = ThemeCombo.SelectedIndex switch
         {
             0 => WidgetTheme.LiquidGlass,
@@ -411,11 +458,18 @@ public partial class SettingsWindow : Window
         _draft.General.AccentHex = AccentHexBox.Text.Trim();
         _draft.General.CardWidth = Math.Round(CardWidthSlider.Value);
         _draft.General.Opacity = Math.Round(OpacitySlider.Value, 2);
-        _draft.General.EnableBackdropBlur = BackdropBlurCheck.IsChecked == true;
         _draft.General.PauseInFullscreen = PauseFullscreenCheck.IsChecked == true;
         _draft.General.LaunchAtStartup = LaunchAtStartupCheck.IsChecked == true;
         _draft.General.LayoutLocked = LayoutLockedCheck.IsChecked == true;
 
+        _draft.Weather.AutoDetectLocation = AutoDetectLocationCheck.IsChecked == true;
+        _draft.Weather.ClickTargetSite = WeatherSiteCombo.SelectedIndex switch
+        {
+            0 => WeatherSiteProvider.MsnWeather,
+            1 => WeatherSiteProvider.ChinaWeather,
+            2 => WeatherSiteProvider.Windy,
+            _ => WeatherSiteProvider.MsnWeather
+        };
         _draft.Weather.CityName = WeatherCityNameBox.Text.Trim();
         if (double.TryParse(WeatherLatBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var lat))
             _draft.Weather.Latitude = lat;

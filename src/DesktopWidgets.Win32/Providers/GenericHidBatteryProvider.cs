@@ -71,20 +71,24 @@ public sealed class GenericHidBatteryProvider : IBatteryProvider
             foreach (var dev in HidDeviceEnumerator.Enumerate())
             {
                 ct.ThrowIfCancellationRequested();
-                if (string.IsNullOrWhiteSpace(dev.ProductName)) continue;
+                // Skip non-USB internal motherboard/ACPI virtual HID endpoints (VID=0000 or 048D ITE / 04F3).
+                if (dev.VendorId is 0x0000 or 0x048D) continue;
 
-                // Show one clean diagnostic line per VID:PID + product name for user inspection.
-                var key = $"{dev.VidPid}|{dev.ProductName}";
+                var label = !string.IsNullOrWhiteSpace(dev.ProductName)
+                    ? dev.ProductName
+                    : (!string.IsNullOrWhiteSpace(dev.Manufacturer) ? $"{dev.Manufacturer} ({dev.VidPid})" : $"HID 外设 ({dev.VidPid})");
+
+                var key = $"{dev.VidPid}|{label}";
                 if (!seen.Add(key)) continue;
 
                 var standardPct = TryReadStandardHidBatteryFeature(dev);
                 var status = standardPct.HasValue
                     ? "标准 HID 电量可读"
-                    : $"HID 设备 (UP:0x{dev.UsagePage:X4})";
+                    : $"HID 外设 (UP:0x{dev.UsagePage:X4})";
 
                 entries.Add(new WirelessDiagnosticEntry(
                     DeviceId: $"hid:{dev.VidPid}",
-                    Name: dev.ProductName,
+                    Name: label,
                     SourceProvider: ProviderName,
                     StatusSummary: status,
                     VidPid: dev.VidPid,

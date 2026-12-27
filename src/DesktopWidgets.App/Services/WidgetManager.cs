@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Threading;
 using DesktopWidgets.App.Views;
@@ -25,6 +26,7 @@ public sealed class WidgetManager : IDisposable
     private readonly SmtcMediaProvider _mediaProvider;
     private readonly BatteryAggregator _batteryAggregator;
     private readonly OpenMeteoWeatherProvider _weatherProvider;
+    private readonly IpGeolocationService _ipGeolocationService;
     private readonly CustomApiClient _customApiClient;
     private readonly TrayController _tray;
     private readonly CancellationTokenSource _cts = new();
@@ -76,12 +78,14 @@ public sealed class WidgetManager : IDisposable
         _batteryAggregator = new BatteryAggregator(
         [
             new LogitechHidppBatteryProvider(),
+            new AtkVxeBatteryProvider(),
             new GamepadBatteryProvider(),
             new BluetoothPnpBatteryProvider(),
             new BleGattBatteryProvider(),
             new GenericHidBatteryProvider()
         ]);
         _weatherProvider = new OpenMeteoWeatherProvider();
+        _ipGeolocationService = new IpGeolocationService();
         _customApiClient = new CustomApiClient();
 
         _tray = new TrayController();
@@ -230,6 +234,9 @@ public sealed class WidgetManager : IDisposable
     public Task<IReadOnlyList<GeoCityResult>> SearchWeatherCityAsync(string query, CancellationToken ct = default)
         => _weatherProvider.SearchCityAsync(query, ct);
 
+    public Task<GeoCityResult?> DetectCurrentIpLocationAsync(CancellationToken ct = default)
+        => _ipGeolocationService.DetectCurrentLocationAsync(ct);
+
     public Task<CustomApiSnapshot> TestCustomApiAsync(CustomApiWidgetConfig cfg, CancellationToken ct = default)
         => _customApiClient.TestFetchAsync(cfg, ct);
 
@@ -301,7 +308,11 @@ public sealed class WidgetManager : IDisposable
         // Weather widget
         if (_config.WeatherWidget.Enabled)
         {
-            _weatherWidget ??= CreateWidget(() => new WeatherWidget());
+            if (_weatherWidget is null)
+            {
+                _weatherWidget = CreateWidget(() => new WeatherWidget());
+                _weatherWidget.OpenWeatherSiteRequested += OpenAuthorityWeatherWebsite;
+            }
             _weatherWidget.ApplyPresentation(_config.General, _config.WeatherWidget);
             _weatherWidget.UpdateSnapshot(_lastWeather, _config.Weather.CityName);
             if (!_weatherWidget.IsVisible) _weatherWidget.Show();
@@ -486,6 +497,19 @@ public sealed class WidgetManager : IDisposable
         }
     }
 
+    private void OpenAuthorityWeatherWebsite()
+    {
+        try
+        {
+            var url = OpenMeteoWeatherProvider.BuildAuthorityWebsiteUrl(_config.Weather);
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"Open weather website failed: {ex.Message}");
+        }
+    }
+
     private async Task RefreshWeatherAsync()
     {
         if (_disposed || _weatherWidget is null) return;
@@ -493,6 +517,25 @@ public sealed class WidgetManager : IDisposable
 
         try
         {
+            if (_config.Weather.AutoDetectLocation)
+            {
+                var detected = await _ipGeolocationService.DetectCurrentLocationAsync(_cts.Token).ConfigureAwait(false);
+                if (detected is not null)
+                {
+                    var changed = !string.Equals(_config.Weather.CityName, detected.Name, StringComparison.Ordinal) ||
+                                  Math.Abs(_config.Weather.Latitude - detected.Latitude) > 0.05 ||
+                                  Math.Abs(_config.Weather.Longitude - detected.Longitude) > 0.05;
+                    if (changed)
+                    {
+                        _config.Weather.CityName = detected.Name;
+                        _config.Weather.Latitude = detected.Latitude;
+                        _config.Weather.Longitude = detected.Longitude;
+                        _configStore.Save(_config);
+                        AppLogger.Info($"Auto-detected weather location via IP: {detected.DisplayName} ({detected.Latitude:0.###}, {detected.Longitude:0.###})");
+                    }
+                }
+            }
+
             var snap = await _weatherProvider.FetchAsync(_config.Weather, _cts.Token).ConfigureAwait(false);
             if (snap is not null)
             {

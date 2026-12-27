@@ -7,19 +7,19 @@
         <Grid>
             <!-- Ambient album-color optical aura inside the liquid glass -->
             <Border x:Name="AmbientGlowOverlay"
-                    CornerRadius="7"
+                    CornerRadius="{DynamicResource CardInnerCornerRadius}"
                     IsHitTestVisible="False"
                     Opacity="0.34" />
 
             <!-- Top-left curved liquid lens specular sheen -->
-            <Border CornerRadius="7"
+            <Border CornerRadius="{DynamicResource CardInnerCornerRadius}"
                     Background="{StaticResource LiquidLensSheenBrush}"
                     IsHitTestVisible="False" />
 
             <!-- Top luminous caustic edge lip -->
             <Border VerticalAlignment="Top"
                     Height="1"
-                    Margin="10,0"
+                    Margin="16,0"
                     Background="{DynamicResource TopCausticBrush}"
                     IsHitTestVisible="False" />
 

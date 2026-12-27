@@ -3,11 +3,13 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shell;
 using DesktopWidgets.App.Services;
 using DesktopWidgets.Core.Config;
 using DesktopWidgets.Core.Layout;
 using DesktopWidgets.Win32.Windowing;
+using Color = System.Windows.Media.Color;
 using FormsScreen = System.Windows.Forms.Screen;
 
 namespace DesktopWidgets.App.Views;
@@ -26,15 +28,26 @@ public abstract class WidgetWindowBase : Window
     private WidgetPlacement _placement = new();
 
     private bool _isDragging;
+    private bool _isPointerDownForClick;
     private System.Windows.Point _dragStartScreenDip;
     private double _dragStartLeft;
     private double _dragStartTop;
+
+    // Live Liquid Glass cursor light-refraction overlays
+    private Border? _hoverSurfaceLight;
+    private Border? _hoverRimLight;
+    private RadialGradientBrush? _surfaceSpotlightBrush;
+    private RadialGradientBrush? _rimSpotlightBrush;
+    private ScaleTransform? _cardScaleTransform;
 
     public string WidgetId { get; }
     public event Action<string, double, double>? PositionCommitted;
     public event Action? DeviceHardwareChanged;
 
     protected virtual Border? CardBorderElement => FindName("CardRootBorder") as Border;
+    protected virtual bool HasClickAction => false;
+    protected virtual void OnCardClicked() { }
+    protected virtual void OnHoverStateChanged(bool isHovered) { }
 
     protected WidgetWindowBase(string widgetId)
     {
@@ -63,9 +76,12 @@ public abstract class WidgetWindowBase : Window
         SourceInitialized += OnSourceInitialized;
         Loaded += OnLoaded;
         Closed += OnWindowClosed;
+        MouseEnter += OnCardMouseEnter;
+        MouseLeave += OnCardMouseLeave;
         MouseLeftButtonDown += OnCardMouseLeftButtonDown;
         MouseMove += OnCardMouseMove;
         MouseLeftButtonUp += OnCardMouseLeftButtonUp;
+        MouseDoubleClick += OnCardMouseDoubleClick;
     }
 
     public void AttachServices(DesktopPinGuard pinGuard, Func<IReadOnlyList<WidgetRect>> siblingProvider)
@@ -88,12 +104,16 @@ public abstract class WidgetWindowBase : Window
         MaxWidth = general.CardWidth;
 
         var isEditMode = !general.LayoutLocked;
-        Cursor = isEditMode ? System.Windows.Input.Cursors.SizeAll : System.Windows.Input.Cursors.Arrow;
+        Cursor = isEditMode
+            ? System.Windows.Input.Cursors.SizeAll
+            : (HasClickAction ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow);
+
         UpdateEditBorder(isEditMode);
 
         if (_hwnd != IntPtr.Zero)
         {
             var clickThrough = general.LayoutLocked && placement.ClickThroughWhenLocked;
+            DesktopWindowHost.ApplyCornerAndThemeAttributes(_hwnd, general.Theme != WidgetTheme.LightFrost, general.BackdropMode);
             DesktopWindowHost.SetClickThrough(_hwnd, clickThrough);
             ApplyCurrentBackdrop(isDragging: false);
             DesktopWindowHost.SendToBottom(_hwnd);
@@ -122,18 +142,78 @@ public abstract class WidgetWindowBase : Window
         _hwndSource?.AddHook(WndProcHook);
 
         var clickThrough = _general.LayoutLocked && _placement.ClickThroughWhenLocked;
-        DesktopWindowHost.ApplyDesktopStyle(_hwnd, clickThrough, _general.Theme != WidgetTheme.LightFrost);
+        DesktopWindowHost.ApplyDesktopStyle(_hwnd, clickThrough, _general.Theme != WidgetTheme.LightFrost, _general.BackdropMode);
         ApplyCurrentBackdrop(isDragging: false);
         _pinGuard?.Register(_hwnd);
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        InstallInteractiveLiquidLightLayers();
         UpdateEditBorder(!_general.LayoutLocked);
         if (_hwnd != IntPtr.Zero)
         {
             DesktopWindowHost.SendToBottom(_hwnd);
         }
+    }
+
+    private void InstallInteractiveLiquidLightLayers()
+    {
+        if (_hoverSurfaceLight is not null) return;
+
+        var cardBorder = CardBorderElement;
+        if (cardBorder?.Child is not Grid rootGrid) return;
+
+        // Enable springy tactile press micro-scale on card body.
+        cardBorder.RenderTransformOrigin = new System.Windows.Point(0.5, 0.5);
+        _cardScaleTransform = new ScaleTransform(1.0, 1.0);
+        cardBorder.RenderTransform = _cardScaleTransform;
+
+        // 1) Cursor-tracking internal liquid caustic spotlight.
+        _surfaceSpotlightBrush = new RadialGradientBrush
+        {
+            Center = new System.Windows.Point(0.5, 0.5),
+            GradientOrigin = new System.Windows.Point(0.5, 0.5),
+            RadiusX = 0.55,
+            RadiusY = 0.72
+        };
+        _surfaceSpotlightBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x46, 255, 255, 255), 0.0));
+        _surfaceSpotlightBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x20, 165, 224, 255), 0.42));
+        _surfaceSpotlightBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 255, 255, 255), 1.0));
+
+        _hoverSurfaceLight = new Border
+        {
+            Background = _surfaceSpotlightBrush,
+            IsHitTestVisible = false,
+            Opacity = 0.0
+        };
+        _hoverSurfaceLight.SetResourceReference(Border.CornerRadiusProperty, "CardInnerCornerRadius");
+        System.Windows.Controls.Panel.SetZIndex(_hoverSurfaceLight, 90);
+        rootGrid.Children.Add(_hoverSurfaceLight);
+
+        // 2) Cursor-tracking refractive specular edge rim (lights up the glass border nearest cursor).
+        _rimSpotlightBrush = new RadialGradientBrush
+        {
+            Center = new System.Windows.Point(0.5, 0.5),
+            GradientOrigin = new System.Windows.Point(0.5, 0.5),
+            RadiusX = 0.48,
+            RadiusY = 0.68
+        };
+        _rimSpotlightBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0xFA, 255, 255, 255), 0.0));
+        _rimSpotlightBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x88, 175, 232, 255), 0.48));
+        _rimSpotlightBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 255, 255, 255), 1.0));
+
+        _hoverRimLight = new Border
+        {
+            BorderBrush = _rimSpotlightBrush,
+            BorderThickness = new Thickness(1.6),
+            Margin = new Thickness(-1.2),
+            IsHitTestVisible = false,
+            Opacity = 0.0
+        };
+        _hoverRimLight.SetResourceReference(Border.CornerRadiusProperty, "CardCornerRadius");
+        System.Windows.Controls.Panel.SetZIndex(_hoverRimLight, 95);
+        rootGrid.Children.Add(_hoverRimLight);
     }
 
     private void OnWindowClosed(object? sender, EventArgs e)
@@ -163,11 +243,38 @@ public abstract class WidgetWindowBase : Window
         return IntPtr.Zero;
     }
 
+    private void OnCardMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        UpdateLiquidLightPosition(e.GetPosition(this));
+        AnimateHoverOpacity(1.0, durationMs: 170);
+        OnHoverStateChanged(true);
+    }
+
+    private void OnCardMouseLeave(object sender, System.Windows.Input.MouseEventArgs e)
+    {
+        AnimateHoverOpacity(0.0, durationMs: 260);
+        AnimatePressScale(1.0, durationMs: 140);
+        _isPointerDownForClick = false;
+        OnHoverStateChanged(false);
+    }
+
     private void OnCardMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (_general.LayoutLocked) return;
         if (e.OriginalSource is DependencyObject dep && FindParentButton(dep) is not null)
         {
+            return;
+        }
+
+        if (_general.LayoutLocked)
+        {
+            if (HasClickAction)
+            {
+                _isPointerDownForClick = true;
+                _dragStartScreenDip = GetCursorScreenDip(e);
+                AnimatePressScale(0.982, durationMs: 85);
+                CaptureMouse();
+                e.Handled = true;
+            }
             return;
         }
 
@@ -182,6 +289,8 @@ public abstract class WidgetWindowBase : Window
 
     private void OnCardMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
+        UpdateLiquidLightPosition(e.GetPosition(this));
+
         if (!_isDragging) return;
 
         var current = GetCursorScreenDip(e);
@@ -201,6 +310,26 @@ public abstract class WidgetWindowBase : Window
 
     private void OnCardMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (_isPointerDownForClick)
+        {
+            _isPointerDownForClick = false;
+            ReleaseMouseCapture();
+            AnimatePressScale(1.0, durationMs: 140);
+
+            var current = GetCursorScreenDip(e);
+            var dx = current.X - _dragStartScreenDip.X;
+            var dy = current.Y - _dragStartScreenDip.Y;
+            var dist = Math.Sqrt(dx * dx + dy * dy);
+            if (dist <= 6.0 && HasClickAction)
+            {
+                OnCardClicked();
+            }
+
+            if (_hwnd != IntPtr.Zero) DesktopWindowHost.SendToBottom(_hwnd);
+            e.Handled = true;
+            return;
+        }
+
         if (!_isDragging) return;
 
         _isDragging = false;
@@ -213,6 +342,58 @@ public abstract class WidgetWindowBase : Window
 
         PositionCommitted?.Invoke(WidgetId, Math.Round(Left), Math.Round(Top));
         e.Handled = true;
+    }
+
+    private void OnCardMouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject dep && FindParentButton(dep) is not null)
+        {
+            return;
+        }
+
+        // In edit mode, double-clicking still triggers the card's quick action cleanly.
+        if (!_general.LayoutLocked && HasClickAction)
+        {
+            OnCardClicked();
+            e.Handled = true;
+        }
+    }
+
+    private void UpdateLiquidLightPosition(System.Windows.Point localPos)
+    {
+        if (_surfaceSpotlightBrush is null || _rimSpotlightBrush is null) return;
+        var w = Math.Max(1.0, ActualWidth);
+        var h = Math.Max(1.0, ActualHeight);
+        var nx = Math.Clamp(localPos.X / w, 0.0, 1.0);
+        var ny = Math.Clamp(localPos.Y / h, 0.0, 1.0);
+        var pt = new System.Windows.Point(nx, ny);
+
+        _surfaceSpotlightBrush.Center = pt;
+        _surfaceSpotlightBrush.GradientOrigin = pt;
+        _rimSpotlightBrush.Center = pt;
+        _rimSpotlightBrush.GradientOrigin = pt;
+    }
+
+    private void AnimateHoverOpacity(double target, int durationMs)
+    {
+        if (_hoverSurfaceLight is null || _hoverRimLight is null) return;
+        var anim = new DoubleAnimation(target, TimeSpan.FromMilliseconds(durationMs))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        _hoverSurfaceLight.BeginAnimation(OpacityProperty, anim);
+        _hoverRimLight.BeginAnimation(OpacityProperty, anim);
+    }
+
+    private void AnimatePressScale(double target, int durationMs)
+    {
+        if (_cardScaleTransform is null) return;
+        var anim = new DoubleAnimation(target, TimeSpan.FromMilliseconds(durationMs))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        _cardScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
+        _cardScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
     }
 
     private void UpdateEditBorder(bool isEditMode)
@@ -229,7 +410,7 @@ public abstract class WidgetWindowBase : Window
     {
         if (_hwnd == IntPtr.Zero) return;
         var (a, r, g, b) = ThemeManager.GetBackdropTint(_general);
-        DesktopWindowHost.ApplyBackdrop(_hwnd, _general.EnableBackdropBlur, a, r, g, b, isDragging);
+        DesktopWindowHost.ApplyBackdrop(_hwnd, _general.BackdropMode, a, r, g, b, isDragging);
     }
 
     private System.Windows.Point GetCursorScreenDip(System.Windows.Input.MouseEventArgs e)

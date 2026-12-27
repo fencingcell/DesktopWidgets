@@ -153,6 +153,46 @@ public static class HidBatteryParsers
         return new ParsedBatteryReading(pct, cableConnected);
     }
 
+    /// <summary>
+    /// Builds the 17-byte Compx/ATK/VXE 2.4G wireless mouse battery query report (Report ID 0x08, Cmd 0x04, Checksum 0x49).
+    /// </summary>
+    public static byte[] BuildCompxAtkBatteryQuery()
+    {
+        var packet = new byte[17];
+        packet[0] = 0x08;
+        packet[1] = 0x04;
+        packet[16] = 0x49; // sum of all 17 bytes == 0x55 mod 256
+        return packet;
+    }
+
+    /// <summary>
+    /// Parses a 17-byte Compx/ATK/VXE wireless mouse battery reply (VID 0x373B, UsagePage 0xFF02):
+    /// [0]=0x08, [1]=0x04, [6]=percentage (0..100), [7]=charging (0/1), [16]=checksum (sum mod 256 == 0x55).
+    /// </summary>
+    public static ParsedBatteryReading? ParseCompxAtkBatteryReport(ReadOnlySpan<byte> report)
+    {
+        if (report.Length < 17 || report[0] != 0x08 || report[1] != 0x04)
+        {
+            return null;
+        }
+
+        var sum = 0;
+        for (var i = 0; i < 17; i++) sum += report[i];
+        if ((sum & 0xFF) != 0x55)
+        {
+            return null;
+        }
+
+        var pct = report[6];
+        if (pct == 0 || pct > 100)
+        {
+            return null;
+        }
+
+        var isCharging = report[7] == 1;
+        return new ParsedBatteryReading(pct, isCharging);
+    }
+
     private static int? MapHidppLevelFlags(byte flags)
     {
         if ((flags & 0x08) != 0) return 90; // Full

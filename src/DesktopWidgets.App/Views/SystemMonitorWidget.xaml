@@ -5,8 +5,8 @@
                         Title="SystemMonitorWidget">
     <Border x:Name="CardRootBorder" Style="{StaticResource CardRootBorderStyle}">
         <Grid>
-            <Border CornerRadius="7" Background="{StaticResource LiquidLensSheenBrush}" IsHitTestVisible="False" />
-            <Border VerticalAlignment="Top" Height="1" Margin="10,0" Background="{DynamicResource TopCausticBrush}" IsHitTestVisible="False" />
+            <Border CornerRadius="{DynamicResource CardInnerCornerRadius}" Background="{StaticResource LiquidLensSheenBrush}" IsHitTestVisible="False" />
+            <Border VerticalAlignment="Top" Height="1" Margin="16,0" Background="{DynamicResource TopCausticBrush}" IsHitTestVisible="False" />
 
             <StackPanel Margin="14,12">
                 <!-- Header -->
@@ -15,13 +15,22 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="系统监测" Style="{StaticResource WidgetTitleStyle}" />
+                    <TextBlock Text="系统监测" Style="{StaticResource WidgetTitleStyle}" VerticalAlignment="Center" />
                     <TextBlock x:Name="GpuNameText"
                                Grid.Column="1"
                                HorizontalAlignment="Right"
                                Style="{StaticResource WidgetTitleStyle}"
                                FontWeight="Normal"
+                               VerticalAlignment="Center"
                                Text="GPU" />
+                    <TextBlock x:Name="HoverHintText"
+                               Grid.Column="1"
+                               HorizontalAlignment="Right"
+                               Style="{StaticResource WidgetTitleStyle}"
+                               Foreground="{DynamicResource AccentBrush}"
+                               VerticalAlignment="Center"
+                               Visibility="Collapsed"
+                               Text="打开任务管理器 ↗" />
                 </Grid>
 
                 <!-- CPU & GPU frosted mini-capsules -->

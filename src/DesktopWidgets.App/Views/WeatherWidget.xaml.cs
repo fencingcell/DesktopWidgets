@@ -7,10 +7,16 @@ public partial class WeatherWidget : WidgetWindowBase
 {
     public sealed record HourlyRow(string TimeText, string IconGlyph, string TempText);
 
+    public event Action? OpenWeatherSiteRequested;
+    protected override bool HasClickAction => true;
+
     public WeatherWidget() : base("weather")
     {
         InitializeComponent();
+        ToolTip = "点击跳转权威天气详情页";
     }
+
+    protected override void OnCardClicked() => OpenWeatherSiteRequested?.Invoke();
 
     public void UpdateSnapshot(WeatherSnapshot? snapshot, string fallbackCity)
     {

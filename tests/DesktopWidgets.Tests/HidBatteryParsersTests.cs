@@ -73,4 +73,30 @@ public sealed class HidBatteryParsersTests
         Assert.Equal(70, reading.Value.Percentage);
         Assert.True(reading.Value.IsCharging);
     }
+
+    [Fact]
+    public void ParseCompxAtkBatteryReport_ValidatesChecksumAndParsesPercentAndCharging()
+    {
+        var query = HidBatteryParsers.BuildCompxAtkBatteryQuery();
+        Assert.Equal(17, query.Length);
+        Assert.Equal(0x55, query.Sum(b => (int)b) & 0xFF);
+
+        var reply = new byte[17];
+        reply[0] = 0x08;
+        reply[1] = 0x04;
+        reply[6] = 68; // 68%
+        reply[7] = 1;  // charging
+        var partialSum = 0;
+        for (var i = 0; i < 16; i++) partialSum += reply[i];
+        reply[16] = (byte)((0x55 - partialSum) & 0xFF);
+
+        var reading = HidBatteryParsers.ParseCompxAtkBatteryReport(reply);
+        Assert.NotNull(reading);
+        Assert.Equal(68, reading.Value.Percentage);
+        Assert.True(reading.Value.IsCharging);
+
+        // Corrupt checksum rejected
+        reply[16] ^= 0x01;
+        Assert.Null(HidBatteryParsers.ParseCompxAtkBatteryReport(reply));
+    }
 }

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace DesktopWidgets.Win32.Providers;
@@ -164,11 +165,11 @@ internal static class HidDeviceEnumerator
     [DllImport("hid.dll")]
     internal static extern uint HidP_GetCaps(IntPtr preparsedData, out HIDP_CAPS capabilities);
 
-    [DllImport("hid.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool HidD_GetProductString(SafeFileHandle hidDeviceObject, char[] buffer, uint bufferLengthBytes);
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern bool HidD_GetProductString(SafeFileHandle hidDeviceObject, byte[] buffer, uint bufferLengthBytes);
 
-    [DllImport("hid.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool HidD_GetManufacturerString(SafeFileHandle hidDeviceObject, char[] buffer, uint bufferLengthBytes);
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern bool HidD_GetManufacturerString(SafeFileHandle hidDeviceObject, byte[] buffer, uint bufferLengthBytes);
 
     [DllImport("hid.dll", SetLastError = true)]
     internal static extern bool HidD_GetFeature(SafeFileHandle hidDeviceObject, byte[] reportBuffer, uint reportBufferLength);
@@ -377,15 +378,16 @@ internal static class HidDeviceEnumerator
         return GetOverlappedResult(handle, &overlapped, out var transferred, false) ? (int)transferred : 0;
     }
 
-    private static string ReadHidString(SafeFileHandle handle, Func<SafeFileHandle, char[], uint, bool> getter)
+    private static string ReadHidString(SafeFileHandle handle, Func<SafeFileHandle, byte[], uint, bool> getter)
     {
-        var buf = new char[128];
-        if (!getter(handle, buf, (uint)(buf.Length * sizeof(char))))
+        var buf = new byte[256];
+        if (!getter(handle, buf, (uint)buf.Length))
         {
             return string.Empty;
         }
 
-        var nul = Array.IndexOf(buf, '\0');
-        return (nul >= 0 ? new string(buf, 0, nul) : new string(buf)).Trim();
+        var text = Encoding.Unicode.GetString(buf);
+        var nul = text.IndexOf('\0');
+        return (nul >= 0 ? text[..nul] : text).Trim();
     }
 }

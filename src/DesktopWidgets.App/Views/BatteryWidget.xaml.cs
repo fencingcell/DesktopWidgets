@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;
+using DesktopWidgets.Core.Logging;
 using DesktopWidgets.Core.Models;
 
 namespace DesktopWidgets.App.Views;
@@ -17,10 +19,24 @@ public partial class BatteryWidget : WidgetWindowBase
     }
 
     private bool _hideWhenEmpty;
+    protected override bool HasClickAction => true;
 
     public BatteryWidget() : base("battery")
     {
         InitializeComponent();
+        ToolTip = "点击打开 Windows 蓝牙和其他设备设置";
+    }
+
+    protected override void OnCardClicked()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"Open Bluetooth settings failed: {ex.Message}");
+        }
     }
 
     public void UpdateDevices(IReadOnlyList<WirelessDeviceBattery> devices, int lowThreshold, bool hideWhenEmpty)

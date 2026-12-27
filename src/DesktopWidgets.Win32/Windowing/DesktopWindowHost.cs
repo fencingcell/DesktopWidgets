@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using DesktopWidgets.Core.Config;
 using DesktopWidgets.Core.Logging;
 using DesktopWidgets.Win32.Interop;
 
@@ -6,7 +7,7 @@ namespace DesktopWidgets.Win32.Windowing;
 
 public static class DesktopWindowHost
 {
-    public static void ApplyDesktopStyle(IntPtr hwnd, bool clickThrough, bool useDarkMode)
+    public static void ApplyDesktopStyle(IntPtr hwnd, bool clickThrough, bool useDarkMode, GlassBackdropMode backdropMode = GlassBackdropMode.CrystalLiquid)
     {
         if (hwnd == IntPtr.Zero) return;
 
@@ -25,10 +26,20 @@ public static class DesktopWindowHost
 
         NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
 
-        // Apply Windows 11 native rounded corners and remove OS default thick focus border.
+        ApplyCornerAndThemeAttributes(hwnd, useDarkMode, backdropMode);
+        SendToBottom(hwnd);
+    }
+
+    public static void ApplyCornerAndThemeAttributes(IntPtr hwnd, bool useDarkMode, GlassBackdropMode backdropMode)
+    {
+        if (hwnd == IntPtr.Zero) return;
         try
         {
-            var cornerPref = NativeMethods.DWMWCP_ROUND;
+            // CrystalLiquid uses pure DWM transparent sheet + WPF 18px super-rounded anti-aliased geometry,
+            // so we disable OS 8px clipping (DWMWCP_DONOTROUND). Blur/Acrylic modes use Win11 native rounded mask.
+            var cornerPref = backdropMode == GlassBackdropMode.CrystalLiquid
+                ? NativeMethods.DWMWCP_DONOTROUND
+                : NativeMethods.DWMWCP_ROUND;
             NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
 
             var borderNone = NativeMethods.DWMWA_COLOR_NONE;
@@ -41,8 +52,6 @@ public static class DesktopWindowHost
         {
             AppLogger.Warn($"DwmSetWindowAttribute skipped: {ex.Message}");
         }
-
-        SendToBottom(hwnd);
     }
 
     public static void SetClickThrough(IntPtr hwnd, bool clickThrough)
@@ -72,7 +81,7 @@ public static class DesktopWindowHost
 
     public static void ApplyBackdrop(
         IntPtr hwnd,
-        bool enableBlur,
+        GlassBackdropMode backdropMode,
         byte tintAlpha,
         byte tintR,
         byte tintG,
@@ -84,22 +93,22 @@ public static class DesktopWindowHost
         try
         {
             var accent = new NativeMethods.AccentPolicy();
-            if (!enableBlur)
+            if (backdropMode == GlassBackdropMode.CrystalLiquid)
             {
+                // Pure crystal-clear glass over transparent DWM sheet — zero milky Windows Acrylic haze.
                 accent.AccentState = NativeMethods.AccentState.ACCENT_DISABLED;
                 accent.AccentFlags = 0;
                 accent.GradientColor = 0;
             }
-            else if (isDragging)
+            else if (backdropMode == GlassBackdropMode.SoftBlur || isDragging)
             {
-                // Avoid Win11 Acrylic drag stutter while dragging; restore Acrylic on drop.
+                // Crisp noise-free Aero/Liquid optical blur (also prevents drag stutter).
                 accent.AccentState = NativeMethods.AccentState.ACCENT_ENABLE_BLURBEHIND;
                 accent.AccentFlags = 2;
                 accent.GradientColor = 0;
             }
             else
             {
-                // Keep a tiny minimum alpha (0x01) because 0x00 disables acrylic composition on Win11.
                 var effectiveAlpha = Math.Max((byte)1, tintAlpha);
                 accent.AccentState = NativeMethods.AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND;
                 accent.AccentFlags = 2;

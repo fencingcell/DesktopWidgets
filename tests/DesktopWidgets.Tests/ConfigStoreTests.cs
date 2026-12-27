@@ -29,10 +29,12 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.True(File.Exists(path));
         Assert.Equal(GeneralConfig.DefaultCardWidth, cfg.General.CardWidth);
         Assert.Equal(WidgetTheme.LiquidGlass, cfg.General.Theme);
-        Assert.Equal(0.22, cfg.General.Opacity);
+        Assert.Equal(GlassBackdropMode.CrystalLiquid, cfg.General.BackdropMode);
+        Assert.Equal(0.14, cfg.General.Opacity);
         Assert.False(cfg.General.LayoutLocked);
         Assert.False(cfg.MediaWidget.ClickThroughWhenLocked);
-        Assert.True(cfg.SystemMonitor.ClickThroughWhenLocked);
+        Assert.False(cfg.SystemMonitor.ClickThroughWhenLocked);
+        Assert.True(cfg.Weather.AutoDetectLocation);
     }
 
     [Fact]
@@ -89,7 +91,10 @@ public sealed class ConfigStoreTests : IDisposable
         var migrated = store.Load();
         Assert.Equal(GeneralConfig.CurrentConfigVersion, migrated.General.ConfigVersion);
         Assert.Equal(WidgetTheme.LiquidGlass, migrated.General.Theme);
-        Assert.Equal(0.22, migrated.General.Opacity);
+        Assert.Equal(GlassBackdropMode.CrystalLiquid, migrated.General.BackdropMode);
+        Assert.Equal(0.14, migrated.General.Opacity);
+        Assert.False(migrated.SystemMonitor.ClickThroughWhenLocked);
+        Assert.True(migrated.Weather.AutoDetectLocation);
 
         // Now user chooses DarkFrost with Opacity 0.50 in v2 -> must stay preserved!
         migrated.General.Theme = WidgetTheme.DarkFrost;

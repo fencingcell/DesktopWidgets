@@ -14,10 +14,46 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
 
     public OpenMeteoWeatherProvider(HttpClient? httpClient = null)
     {
-        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+        _http = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        if (!_http.DefaultRequestHeaders.UserAgent.Any())
+        {
+            _http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "DesktopWidgets/1.0");
+        }
+    }
+
+    public static string BuildAuthorityWebsiteUrl(WeatherConfig config)
+    {
+        var lat = config.Latitude.ToString("0.####", CultureInfo.InvariantCulture);
+        var lon = config.Longitude.ToString("0.####", CultureInfo.InvariantCulture);
+
+        return config.ClickTargetSite switch
+        {
+            WeatherSiteProvider.ChinaWeather => "https://www.weather.com.cn/",
+            WeatherSiteProvider.Windy => $"https://www.windy.com/{lat}/{lon}",
+            _ => $"https://www.msn.cn/zh-cn/weather/forecast/in-{lat},{lon}"
+        };
     }
 
     public async Task<WeatherSnapshot?> FetchAsync(WeatherConfig config, CancellationToken ct = default)
+    {
+        var primary = await TryFetchOpenMeteoAsync(config, ct).ConfigureAwait(false);
+        if (primary is not null)
+        {
+            _cached = primary;
+            return primary;
+        }
+
+        var backup = await TryFetchWttrAsync(config, ct).ConfigureAwait(false);
+        if (backup is not null)
+        {
+            _cached = backup;
+            return backup;
+        }
+
+        return _cached is not null ? _cached with { IsStale = true } : null;
+    }
+
+    private async Task<WeatherSnapshot?> TryFetchOpenMeteoAsync(WeatherConfig config, CancellationToken ct)
     {
         try
         {
@@ -50,7 +86,7 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
 
             var upcoming = ParseUpcomingHours(root);
 
-            var snapshot = new WeatherSnapshot(
+            return new WeatherSnapshot(
                 CityName: config.CityName,
                 TemperatureCelsius: temp,
                 ApparentTemperatureCelsius: apparent,
@@ -64,18 +100,84 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
                 UpcomingHours: upcoming,
                 UpdatedAtUtc: DateTimeOffset.UtcNow,
                 IsStale: false);
-
-            _cached = snapshot;
-            return snapshot;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
         catch (Exception ex)
         {
             AppLogger.Warn($"OpenMeteo fetch failed for '{config.CityName}': {ex.Message}");
-            return _cached is not null ? _cached with { IsStale = true } : null;
+            return null;
+        }
+    }
+
+    private async Task<WeatherSnapshot?> TryFetchWttrAsync(WeatherConfig config, CancellationToken ct)
+    {
+        try
+        {
+            var lat = config.Latitude.ToString("0.####", CultureInfo.InvariantCulture);
+            var lon = config.Longitude.ToString("0.####", CultureInfo.InvariantCulture);
+            var url = $"https://wttr.in/{lat},{lon}?format=j1&lang=zh";
+
+            using var resp = await _http.GetAsync(url, ct).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+
+            var root = doc.RootElement;
+            var cur = root.GetProperty("current_condition")[0];
+            var temp = ParseDouble(cur, "temp_C");
+            var feels = ParseDouble(cur, "FeelsLikeC");
+            var humidity = (int)Math.Round(ParseDouble(cur, "humidity"));
+            var wind = ParseDouble(cur, "windspeedKmph");
+            var wwoCode = (int)Math.Round(ParseDouble(cur, "weatherCode"));
+            var (condText, glyph) = MapWttrCode(wwoCode);
+
+            var day0 = root.GetProperty("weather")[0];
+            var maxTemp = ParseDouble(day0, "maxtempC");
+            var minTemp = ParseDouble(day0, "mintempC");
+
+            var upcoming = new List<HourlyWeatherPoint>(4);
+            if (day0.TryGetProperty("hourly", out var hourly))
+            {
+                var today = DateTime.Today;
+                var now = DateTime.Now;
+                foreach (var h in hourly.EnumerateArray())
+                {
+                    var hhmm = (int)Math.Round(ParseDouble(h, "time"));
+                    var dt = today.AddHours(hhmm / 100);
+                    if (dt <= now) continue;
+                    var hc = (int)Math.Round(ParseDouble(h, "weatherCode"));
+                    var (ht, hg) = MapWttrCode(hc);
+                    upcoming.Add(new HourlyWeatherPoint(new DateTimeOffset(dt), ParseDouble(h, "tempC"), hc, ht, hg));
+                    if (upcoming.Count == 4) break;
+                }
+            }
+
+            return new WeatherSnapshot(
+                CityName: config.CityName,
+                TemperatureCelsius: temp,
+                ApparentTemperatureCelsius: feels,
+                HumidityPercent: humidity,
+                WindSpeedKmh: wind,
+                TodayMaxCelsius: maxTemp,
+                TodayMinCelsius: minTemp,
+                WeatherCode: wwoCode,
+                ConditionText: condText,
+                IconGlyph: glyph,
+                UpcomingHours: upcoming,
+                UpdatedAtUtc: DateTimeOffset.UtcNow,
+                IsStale: false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"wttr.in fallback failed for '{config.CityName}': {ex.Message}");
+            return null;
         }
     }
 
@@ -116,7 +218,7 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
 
             return list;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             throw;
         }
@@ -126,6 +228,26 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
             return [];
         }
     }
+
+    private static double ParseDouble(JsonElement el, string prop)
+    {
+        if (!el.TryGetProperty(prop, out var v)) return 0;
+        if (v.ValueKind == JsonValueKind.Number) return v.GetDouble();
+        return double.TryParse(v.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var d) ? d : 0;
+    }
+
+    private static (string Text, string Glyph) MapWttrCode(int code) => code switch
+    {
+        113 => ("晴朗", "☀"),
+        116 => ("多云", "⛅"),
+        119 or 122 => ("阴天", "☁"),
+        143 or 248 or 260 => ("有雾", "🌫"),
+        176 or 263 or 266 or 293 or 296 or 353 => ("小雨", "🌦"),
+        299 or 302 or 305 or 308 or 356 or 359 => ("中大雨", "🌧"),
+        200 or 386 or 389 => ("雷雨", "⛈"),
+        179 or 227 or 323 or 326 or 329 or 332 or 335 or 338 => ("降雪", "❄"),
+        _ => ("多云", "⛅")
+    };
 
     private static IReadOnlyList<HourlyWeatherPoint> ParseUpcomingHours(JsonElement root)
     {
@@ -156,7 +278,6 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
                 continue;
             }
 
-            // Pick every 3 hours for a meaningful 12-hour forecast glance.
             if (step % 3 == 0)
             {
                 var c = codes[i].GetInt32();
