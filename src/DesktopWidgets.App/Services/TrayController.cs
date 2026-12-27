@@ -1,9 +1,8 @@
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using DesktopWidgets.Core.Config;
 using DesktopWidgets.Core.Localization;
+using WpfApp = System.Windows.Application;
 
 namespace DesktopWidgets.App.Services;
 
@@ -21,7 +20,7 @@ public sealed class TrayController : IDisposable
     private readonly ToolStripMenuItem _resetLayoutItem;
     private readonly ToolStripMenuItem _settingsItem;
     private readonly ToolStripMenuItem _exitItem;
-    private readonly Icon _generatedIcon;
+    private readonly Icon _trayIcon;
     private bool _suppressChecks;
 
     public event Action? ToggleLockRequested;
@@ -31,12 +30,9 @@ public sealed class TrayController : IDisposable
     public event Action? OpenSettingsRequested;
     public event Action? ExitRequested;
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool DestroyIcon(IntPtr hIcon);
-
     public TrayController()
     {
-        _generatedIcon = CreateTrayIcon();
+        _trayIcon = LoadAppIcon();
 
         _menu = new ContextMenuStrip();
         _lockItem = new ToolStripMenuItem("Lock Layout") { Font = new Font(_menu.Font, FontStyle.Bold) };
@@ -75,7 +71,7 @@ public sealed class TrayController : IDisposable
 
         _notifyIcon = new NotifyIcon
         {
-            Icon = _generatedIcon,
+            Icon = _trayIcon,
             Text = "DesktopWidgets",
             ContextMenuStrip = _menu,
             Visible = true
@@ -137,44 +133,34 @@ public sealed class TrayController : IDisposable
         return item;
     }
 
-    private static Icon CreateTrayIcon()
+    private static Icon LoadAppIcon()
     {
-        using var bmp = new Bitmap(32, 32);
-        using var g = Graphics.FromImage(bmp);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Color.Transparent);
-
-        using var bgBrush = new SolidBrush(Color.FromArgb(235, 22, 28, 38));
-        using var accentBrush = new SolidBrush(Color.FromArgb(255, 92, 200, 255));
-        using var subtleBrush = new SolidBrush(Color.FromArgb(220, 225, 236, 248));
-
-        FillRoundedRect(g, bgBrush, new RectangleF(1, 1, 30, 30), 7);
-        FillRoundedRect(g, accentBrush, new RectangleF(6, 6, 9, 9), 2.5f);
-        FillRoundedRect(g, subtleBrush, new RectangleF(17, 6, 9, 9), 2.5f);
-        FillRoundedRect(g, subtleBrush, new RectangleF(6, 17, 20, 9), 2.5f);
-
-        var hIcon = bmp.GetHicon();
         try
         {
-            using var temp = Icon.FromHandle(hIcon);
-            return (Icon)temp.Clone();
+            var streamInfo = WpfApp.GetResourceStream(new Uri("pack://application:,,,/Assets/app.ico"));
+            if (streamInfo?.Stream is not null)
+            {
+                using var stream = streamInfo.Stream;
+                return new Icon(stream, SystemInformation.SmallIconSize);
+            }
         }
-        finally
-        {
-            DestroyIcon(hIcon);
-        }
-    }
+        catch { }
 
-    private static void FillRoundedRect(Graphics g, Brush brush, RectangleF rect, float radius)
-    {
-        using var path = new GraphicsPath();
-        var d = radius * 2;
-        path.AddArc(rect.Left, rect.Top, d, d, 180, 90);
-        path.AddArc(rect.Right - d, rect.Top, d, d, 270, 90);
-        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
-        path.AddArc(rect.Left, rect.Bottom - d, d, d, 90, 90);
-        path.CloseFigure();
-        g.FillPath(brush, path);
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (!string.IsNullOrWhiteSpace(exePath))
+            {
+                var extracted = Icon.ExtractAssociatedIcon(exePath);
+                if (extracted is not null)
+                {
+                    return extracted;
+                }
+            }
+        }
+        catch { }
+
+        return (Icon)SystemIcons.Application.Clone();
     }
 
     public void Dispose()
@@ -182,6 +168,6 @@ public sealed class TrayController : IDisposable
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _menu.Dispose();
-        _generatedIcon.Dispose();
+        _trayIcon.Dispose();
     }
 }

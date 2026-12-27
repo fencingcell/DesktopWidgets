@@ -10,8 +10,13 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <AssemblyName>DesktopWidgets</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\app.ico" />
+    <Resource Include="Assets\app-icon.png" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\DesktopWidgets.Core\DesktopWidgets.Core.csproj" />
     <ProjectReference Include="..\DesktopWidgets.Win32\DesktopWidgets.Win32.csproj" />
