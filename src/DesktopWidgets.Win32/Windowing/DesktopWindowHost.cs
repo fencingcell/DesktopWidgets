@@ -1,0 +1,178 @@
+using System.Runtime.InteropServices;
+using DesktopWidgets.Core.Logging;
+using DesktopWidgets.Win32.Interop;
+
+namespace DesktopWidgets.Win32.Windowing;
+
+public static class DesktopWindowHost
+{
+    public static void ApplyDesktopStyle(IntPtr hwnd, bool clickThrough, bool useDarkMode)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        exStyle |= NativeMethods.WS_EX_TOOLWINDOW;
+        exStyle &= ~NativeMethods.WS_EX_APPWINDOW;
+
+        if (clickThrough)
+        {
+            exStyle |= NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_NOACTIVATE;
+        }
+        else
+        {
+            exStyle &= ~(NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_NOACTIVATE);
+        }
+
+        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
+
+        // Apply Windows 11 native rounded corners and remove OS default thick focus border.
+        try
+        {
+            var cornerPref = NativeMethods.DWMWCP_ROUND;
+            NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
+
+            var borderNone = NativeMethods.DWMWA_COLOR_NONE;
+            NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_BORDER_COLOR, ref borderNone, sizeof(uint));
+
+            var dark = useDarkMode ? 1 : 0;
+            NativeMethods.DwmSetWindowAttribute(hwnd, NativeMethods.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"DwmSetWindowAttribute skipped: {ex.Message}");
+        }
+
+        SendToBottom(hwnd);
+    }
+
+    public static void SetClickThrough(IntPtr hwnd, bool clickThrough)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        exStyle |= NativeMethods.WS_EX_TOOLWINDOW;
+        exStyle &= ~NativeMethods.WS_EX_APPWINDOW;
+
+        if (clickThrough)
+        {
+            exStyle |= NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_NOACTIVATE;
+        }
+        else
+        {
+            exStyle &= ~(NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_NOACTIVATE);
+        }
+
+        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
+        NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_BOTTOM,
+            0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+    }
+
+    public static void ApplyBackdrop(
+        IntPtr hwnd,
+        bool enableBlur,
+        byte tintAlpha,
+        byte tintR,
+        byte tintG,
+        byte tintB,
+        bool isDragging = false)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        try
+        {
+            var accent = new NativeMethods.AccentPolicy();
+            if (!enableBlur)
+            {
+                accent.AccentState = NativeMethods.AccentState.ACCENT_DISABLED;
+                accent.AccentFlags = 0;
+                accent.GradientColor = 0;
+            }
+            else if (isDragging)
+            {
+                // Avoid Win11 Acrylic drag stutter while dragging; restore Acrylic on drop.
+                accent.AccentState = NativeMethods.AccentState.ACCENT_ENABLE_BLURBEHIND;
+                accent.AccentFlags = 2;
+                accent.GradientColor = 0;
+            }
+            else
+            {
+                // Keep a tiny minimum alpha (0x01) because 0x00 disables acrylic composition on Win11.
+                var effectiveAlpha = Math.Max((byte)1, tintAlpha);
+                accent.AccentState = NativeMethods.AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND;
+                accent.AccentFlags = 2;
+                accent.GradientColor =
+                    ((uint)effectiveAlpha << 24) |
+                    ((uint)tintB << 16) |
+                    ((uint)tintG << 8) |
+                    tintR;
+            }
+
+            var size = Marshal.SizeOf<NativeMethods.AccentPolicy>();
+            var ptr = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(accent, ptr, false);
+                var data = new NativeMethods.WindowCompositionAttributeData
+                {
+                    Attribute = NativeMethods.WindowCompositionAttribute.WCA_ACCENT_POLICY,
+                    Data = ptr,
+                    SizeOfData = size
+                };
+                NativeMethods.SetWindowCompositionAttribute(hwnd, ref data);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(ptr);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"ApplyBackdrop failed: {ex.Message}");
+        }
+    }
+
+    public static void SendToBottom(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_BOTTOM,
+            0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
+    }
+
+    public static void RestoreAndPinBottom(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        if (NativeMethods.IsIconic(hwnd) || !NativeMethods.IsWindowVisible(hwnd))
+        {
+            NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+        }
+
+        NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_BOTTOM,
+            0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW);
+    }
+
+    /// <summary>
+    /// Handles WM_WINDOWPOSCHANGING to ensure widgets can never rise above normal app windows.
+    /// </summary>
+    public static void HandleWmWindowPosChanging(IntPtr lParam)
+    {
+        if (lParam == IntPtr.Zero) return;
+
+        var pos = Marshal.PtrToStructure<NativeMethods.WINDOWPOS>(lParam);
+        if ((pos.flags & NativeMethods.SWP_NOZORDER) == 0)
+        {
+            pos.hwndInsertAfter = NativeMethods.HWND_BOTTOM;
+            Marshal.StructureToPtr(pos, lParam, false);
+        }
+    }
+}
