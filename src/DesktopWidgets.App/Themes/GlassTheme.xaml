@@ -24,9 +24,9 @@
         <GradientStop Color="#00FFFFFF" Offset="1.0" />
     </LinearGradientBrush>
 
-    <RadialGradientBrush x:Key="LiquidLensSheenBrush" Center="0.18,-0.08" GradientOrigin="0.18,-0.08" RadiusX="0.75" RadiusY="0.65">
-        <GradientStop Color="#26FFFFFF" Offset="0.0" />
-        <GradientStop Color="#0BFFFFFF" Offset="0.45" />
+    <RadialGradientBrush x:Key="LiquidLensSheenBrush" Center="0.18,-0.08" GradientOrigin="0.18,-0.08" RadiusX="0.72" RadiusY="0.58">
+        <GradientStop Color="#0DFFFFFF" Offset="0.0" />
+        <GradientStop Color="#03FFFFFF" Offset="0.45" />
         <GradientStop Color="#00FFFFFF" Offset="1.0" />
     </RadialGradientBrush>
 

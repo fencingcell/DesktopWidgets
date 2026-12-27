@@ -121,39 +121,39 @@ public static class ThemeManager
         rimBrush.Freeze();
         resources["CardBorderBrush"] = rimBrush;
 
-        // 3) Top specular caustic lip & subtle crystal inner capsules.
+        // 3) Restrained top specular caustic lip & dark smoked inner glass wells.
         var topLip = new LinearGradientBrush
         {
             StartPoint = new System.Windows.Point(0, 0.5),
             EndPoint = new System.Windows.Point(1, 0.5)
         };
         topLip.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 255, 255, 255), 0.0));
-        topLip.GradientStops.Add(new GradientStop(Color.FromArgb(isLiquid ? (byte)0x9E : (byte)0x54, 255, 255, 255), 0.25));
-        topLip.GradientStops.Add(new GradientStop(Color.FromArgb(isLiquid ? (byte)0x54 : (byte)0x2A, 255, 255, 255), 0.72));
+        topLip.GradientStops.Add(new GradientStop(Color.FromArgb(isLiquid ? (byte)0x38 : (byte)0x2A, 225, 234, 252), 0.25));
+        topLip.GradientStops.Add(new GradientStop(Color.FromArgb(isLiquid ? (byte)0x1E : (byte)0x16, 225, 234, 252), 0.72));
         topLip.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 255, 255, 255), 1.0));
         topLip.Freeze();
         resources["TopCausticBrush"] = topLip;
 
-        resources["EditBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0xE8, accent.R, accent.G, accent.B));
+        resources["EditBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0xCC, accent.R, accent.G, accent.B));
         resources["InnerPillBrush"] = CreateFrozenBrush(isLight
             ? Color.FromArgb(0x38, 255, 255, 255)
-            : Color.FromArgb(isLiquid ? (byte)0x1A : (byte)0x18, 255, 255, 255));
+            : Color.FromArgb(isLiquid ? (byte)0x34 : (byte)0x2C, 8, 11, 18));
         resources["InnerPillBorderBrush"] = CreateFrozenBrush(isLight
             ? Color.FromArgb(0x58, 255, 255, 255)
-            : Color.FromArgb(isLiquid ? (byte)0x3E : (byte)0x26, 255, 255, 255));
+            : Color.FromArgb(isLiquid ? (byte)0x1E : (byte)0x18, 220, 232, 255));
 
         resources["PrimaryTextBrush"] = CreateFrozenBrush(isLight
             ? Color.FromRgb(0x11, 0x17, 0x22)
-            : Color.FromRgb(0xFC, 0xFE, 0xFF));
+            : Color.FromRgb(0xE2, 0xE8, 0xF2));
         resources["SecondaryTextBrush"] = CreateFrozenBrush(isLight
             ? Color.FromRgb(0x33, 0x41, 0x55)
-            : Color.FromRgb(0xE4, 0xEE, 0xFA));
+            : Color.FromRgb(0xB4, 0xC0, 0xD4));
         resources["MutedTextBrush"] = CreateFrozenBrush(isLight
             ? Color.FromRgb(0x56, 0x65, 0x7A)
-            : Color.FromArgb(0xCA, 0xEB, 0xF4, 0xFF));
+            : Color.FromArgb(0xB0, 0xC8, 0xD4, 0xE8));
         resources["TrackBackgroundBrush"] = CreateFrozenBrush(isLight
             ? Color.FromArgb(0x22, 0x00, 0x00, 0x00)
-            : Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+            : Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
 
         resources["AccentBrush"] = CreateFrozenBrush(accent);
         resources["AccentSoftBrush"] = CreateFrozenBrush(Color.FromArgb(0x38, accent.R, accent.G, accent.B));
@@ -170,9 +170,9 @@ public static class ThemeManager
         }
         else if (isLiquid)
         {
-            progressFill.GradientStops.Add(new GradientStop(Color.FromArgb(0xD8, 255, 255, 255), 0.0));
-            progressFill.GradientStops.Add(new GradientStop(Color.FromArgb(0xFC, 232, 246, 255), 0.65));
-            progressFill.GradientStops.Add(new GradientStop(Color.FromArgb(0xFF, accent.R, accent.G, accent.B), 1.0));
+            progressFill.GradientStops.Add(new GradientStop(Color.FromArgb(0xB8, 210, 224, 245), 0.0));
+            progressFill.GradientStops.Add(new GradientStop(Color.FromArgb(0xDC, 198, 224, 250), 0.65));
+            progressFill.GradientStops.Add(new GradientStop(Color.FromArgb(0xE8, accent.R, accent.G, accent.B), 1.0));
         }
         else
         {
@@ -184,10 +184,10 @@ public static class ThemeManager
 
         resources["GlassButtonBrush"] = CreateFrozenBrush(isLight
             ? Color.FromArgb(0x45, 255, 255, 255)
-            : Color.FromArgb(0x28, 255, 255, 255));
+            : Color.FromArgb(0x1C, 255, 255, 255));
         resources["GlassButtonBorderBrush"] = CreateFrozenBrush(isLight
             ? Color.FromArgb(0x70, 255, 255, 255)
-            : Color.FromArgb(0x58, 255, 255, 255));
+            : Color.FromArgb(0x34, 255, 255, 255));
         resources["ButtonHoverBrush"] = CreateFrozenBrush(isLight
             ? Color.FromArgb(0x24, 0x00, 0x00, 0x00)
             : Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));

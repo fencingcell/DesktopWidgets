@@ -112,46 +112,47 @@ public sealed class LiquidGlassLensEffect : ShaderEffect
 
             float3 refracted = float3(rC, gC, bC);
 
-            // Apple Liquid Glass vivid crystal boost
-            float luma = dot(refracted, float3(0.299, 0.587, 0.114));
-            refracted = saturate(lerp(float3(luma, luma, luma), refracted, 1.18) * 1.05);
-
+            // Deep smoked Liquid Glass optical attenuation (keeps crisp refraction without bright glare)
             float isLight = OpticalParams.w;
-            float3 tintColor = lerp(float3(0.06, 0.09, 0.14), float3(0.97, 0.98, 1.0), isLight);
-            float3 col = lerp(refracted, tintColor, OpticalParams.z);
+            float luma = dot(refracted, float3(0.299, 0.587, 0.114));
+            float brightnessScale = lerp(0.74, 0.98, isLight);
+            refracted = saturate(lerp(float3(luma, luma, luma), refracted, 1.12) * brightnessScale);
 
-            // Optional album-art ambient glow inside the lens
-            float3 ambColor = float3(MarginAndGlowA.z, MarginAndGlowA.w, GlowAndState.x);
+            float3 tintColor = lerp(float3(0.03, 0.04, 0.07), float3(0.96, 0.98, 1.0), isLight);
+            float effectiveTint = lerp(saturate(OpticalParams.z + 0.14), OpticalParams.z, isLight);
+            float3 col = lerp(refracted, tintColor, effectiveTint);
+
+            // Restrained album-art ambient glow inside the lens (clamped so bright covers don't wash out)
+            float3 ambColor = min(float3(MarginAndGlowA.z, MarginAndGlowA.w, GlowAndState.x), float3(0.75, 0.75, 0.75));
             float ambStrength = GlowAndState.y;
             float2 ambDelta = (uv - float2(0.22, 0.5)) * float2(1.4, 1.8);
             float ambFalloff = exp(-dot(ambDelta, ambDelta));
-            col = lerp(col, saturate(col + ambColor * 0.42), ambStrength * ambFalloff * 0.45);
+            col = lerp(col, saturate(col + ambColor * 0.22), ambStrength * ambFalloff * 0.28);
 
-            // Physical Fresnel specular rim + skylight + dynamic cursor edge gleam
-            float fresnel = pow(1.0 - t, 3.4);
-            float crispRim = saturate(1.0 - abs(edgeDist - 1.15) / 1.35);
+            // Refined dark-mode Fresnel specular rim + dynamic cursor edge gleam
+            float fresnel = pow(1.0 - t, 3.8);
+            float crispRim = saturate(1.0 - abs(edgeDist - 1.05) / 1.25);
 
             float2 skyDir = normalize(float2(-0.68, -0.74));
-            float topLeftSpec = pow(saturate(dot(n2d, skyDir)), 2.0);
-            float bottomBounce = pow(saturate(dot(n2d, float2(0.55, 0.84))), 2.4);
+            float topLeftSpec = pow(saturate(dot(n2d, skyDir)), 2.2);
+            float bottomBounce = pow(saturate(dot(n2d, float2(0.55, 0.84))), 2.6);
 
             float2 mouseLightDir = normalize(mousePx - p + float2(1e-4, 1e-4));
-            float cursorRim = pow(saturate(dot(n2d, mouseLightDir)), 1.8) * cursorInfluence * hover;
+            float cursorRim = pow(saturate(dot(n2d, mouseLightDir)), 1.9) * cursorInfluence * hover;
 
-            // Chromatic rim shimmer
-            float3 rimColor = float3(0.92, 0.97, 1.0) * topLeftSpec
-                            + float3(0.74, 0.88, 1.0) * bottomBounce * 0.72
-                            + float3(1.0, 0.99, 0.96) * cursorRim * 1.65;
+            float3 rimColor = float3(0.78, 0.84, 0.96) * topLeftSpec
+                            + float3(0.64, 0.72, 0.88) * bottomBounce * 0.55
+                            + float3(0.92, 0.95, 1.0) * cursorRim * 0.95;
 
-            float topGloss = saturate((0.26 - uv.y) * 2.4) * (1.0 - t * 0.55) * 0.14;
-            float cursorCaustic = cursorInfluence * (hover * 0.22 + press * 0.18);
+            float topGloss = saturate((0.22 - uv.y) * 2.6) * (1.0 - t * 0.65) * 0.045;
+            float cursorCaustic = cursorInfluence * (hover * 0.11 + press * 0.10);
 
-            col += rimColor * (fresnel * 0.55 + crispRim * 0.68);
-            col += float3(1.0, 1.0, 1.0) * (topGloss + cursorCaustic);
+            col += rimColor * (fresnel * 0.20 + crispRim * 0.28);
+            col += float3(0.88, 0.92, 1.0) * (topGloss + cursorCaustic);
 
             // Subtle cyan outline cue when in Edit Mode
             float isEdit = GlowAndState.z;
-            col = lerp(col, float3(0.49, 0.83, 0.99), crispRim * isEdit * 0.65);
+            col = lerp(col, float3(0.45, 0.76, 0.95), crispRim * isEdit * 0.55);
 
             col = saturate(col);
             return float4(col * mask, mask);

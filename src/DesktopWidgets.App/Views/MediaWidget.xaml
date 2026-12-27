@@ -9,7 +9,7 @@
             <Border x:Name="AmbientGlowOverlay"
                     CornerRadius="{DynamicResource CardInnerCornerRadius}"
                     IsHitTestVisible="False"
-                    Opacity="0.34" />
+                    Opacity="0.16" />
 
             <!-- Top-left curved liquid lens specular sheen -->
             <Border CornerRadius="{DynamicResource CardInnerCornerRadius}"
