@@ -3,6 +3,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using DesktopWidgets.Core.Config;
+using DesktopWidgets.Core.Localization;
 using DesktopWidgets.Core.Models;
 using DesktopWidgets.Core.Services;
 using Color = System.Windows.Media.Color;
@@ -14,6 +16,7 @@ public partial class MediaWidget : WidgetWindowBase
     private MediaSessionSnapshot _snapshot = MediaSessionSnapshot.Empty;
     private byte[]? _lastThumbRef;
     private bool _hideWhenIdle;
+    private AppLanguage _language = AppLanguage.ZhCN;
 
     public event Func<Task>? PreviousRequested;
     public event Func<Task>? PlayPauseRequested;
@@ -22,6 +25,21 @@ public partial class MediaWidget : WidgetWindowBase
     public MediaWidget() : base("media")
     {
         InitializeComponent();
+        ApplyLanguage(AppLanguage.ZhCN);
+    }
+
+    public void ApplyLanguage(AppLanguage language)
+    {
+        _language = language;
+        var s = AppStrings.For(language);
+        IdleStatusText.Text = s.MediaIdleText;
+        PrevButton.ToolTip = s.MediaPrevTip;
+        PlayPauseButton.ToolTip = s.MediaPlayPauseTip;
+        NextButton.ToolTip = s.MediaNextTip;
+        if (_snapshot.HasSession)
+        {
+            UpdateTimelineDisplay(_snapshot.Position, _snapshot.Duration);
+        }
     }
 
     public void SetHideWhenIdle(bool hideWhenIdle)
@@ -84,8 +102,9 @@ public partial class MediaWidget : WidgetWindowBase
         }
         else
         {
+            var s = AppStrings.For(_language);
             ProgressBarTrack.Value = 0;
-            TimelineText.Text = _snapshot.IsPlaying ? "播放中" : "已暂停";
+            TimelineText.Text = _snapshot.IsPlaying ? s.MediaPlaying : s.MediaPaused;
         }
     }
 

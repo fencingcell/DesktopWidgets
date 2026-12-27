@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;
+using DesktopWidgets.Core.Config;
+using DesktopWidgets.Core.Localization;
 using DesktopWidgets.Core.Logging;
 using DesktopWidgets.Core.Models;
 
@@ -19,12 +21,24 @@ public partial class BatteryWidget : WidgetWindowBase
     }
 
     private bool _hideWhenEmpty;
+    private AppLanguage _language = AppLanguage.ZhCN;
+    private int _lastCount;
     protected override bool HasClickAction => true;
 
     public BatteryWidget() : base("battery")
     {
         InitializeComponent();
-        ToolTip = "点击打开 Windows 蓝牙和其他设备设置";
+        ApplyLanguage(AppLanguage.ZhCN);
+    }
+
+    public void ApplyLanguage(AppLanguage language)
+    {
+        _language = language;
+        var s = AppStrings.For(language);
+        BatteryTitleText.Text = s.BatteryTitle;
+        EmptyText.Text = s.BatteryEmptyText;
+        ToolTip = s.BatteryTooltip;
+        CountText.Text = string.Format(s.BatteryCountFormat, _lastCount);
     }
 
     protected override void OnCardClicked()
@@ -42,7 +56,8 @@ public partial class BatteryWidget : WidgetWindowBase
     public void UpdateDevices(IReadOnlyList<WirelessDeviceBattery> devices, int lowThreshold, bool hideWhenEmpty)
     {
         _hideWhenEmpty = hideWhenEmpty;
-        CountText.Text = $"{devices.Count} 台";
+        _lastCount = devices.Count;
+        CountText.Text = string.Format(AppStrings.For(_language).BatteryCountFormat, devices.Count);
 
         if (devices.Count == 0)
         {

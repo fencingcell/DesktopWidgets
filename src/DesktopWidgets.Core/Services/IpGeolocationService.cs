@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using DesktopWidgets.Core.Config;
 using DesktopWidgets.Core.Logging;
 using DesktopWidgets.Core.Models;
 
@@ -21,19 +22,20 @@ public sealed class IpGeolocationService
         }
     }
 
-    public async Task<GeoCityResult?> DetectCurrentLocationAsync(CancellationToken ct = default)
+    public async Task<GeoCityResult?> DetectCurrentLocationAsync(AppLanguage language = AppLanguage.ZhCN, CancellationToken ct = default)
     {
-        return await TryIpApiAsync(ct).ConfigureAwait(false)
-            ?? await TryIpWhoIsAsync(ct).ConfigureAwait(false)
+        return await TryIpApiAsync(language, ct).ConfigureAwait(false)
+            ?? await TryIpWhoIsAsync(language, ct).ConfigureAwait(false)
             ?? await TryGeoJsAsync(ct).ConfigureAwait(false);
     }
 
-    private async Task<GeoCityResult?> TryIpApiAsync(CancellationToken ct)
+    private async Task<GeoCityResult?> TryIpApiAsync(AppLanguage language, CancellationToken ct)
     {
         try
         {
+            var langParam = language == AppLanguage.EnUS ? "en" : "zh-CN";
             using var resp = await _http.GetAsync(
-                "http://ip-api.com/json/?lang=zh-CN&fields=status,country,regionName,city,lat,lon",
+                $"http://ip-api.com/json/?lang={langParam}&fields=status,country,regionName,city,lat,lon",
                 ct).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
             await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
@@ -67,11 +69,12 @@ public sealed class IpGeolocationService
         }
     }
 
-    private async Task<GeoCityResult?> TryIpWhoIsAsync(CancellationToken ct)
+    private async Task<GeoCityResult?> TryIpWhoIsAsync(AppLanguage language, CancellationToken ct)
     {
         try
         {
-            using var resp = await _http.GetAsync("https://ipwho.is/?lang=zh-CN", ct).ConfigureAwait(false);
+            var langParam = language == AppLanguage.EnUS ? "en" : "zh-CN";
+            using var resp = await _http.GetAsync($"https://ipwho.is/?lang={langParam}", ct).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();
             await using var stream = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);

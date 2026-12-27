@@ -15,7 +15,7 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="无线电量" Style="{StaticResource WidgetTitleStyle}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="BatteryTitleText" Text="无线电量" Style="{StaticResource WidgetTitleStyle}" VerticalAlignment="Center" />
                     <Border Grid.Column="1"
                             HorizontalAlignment="Right"
                             CornerRadius="8"

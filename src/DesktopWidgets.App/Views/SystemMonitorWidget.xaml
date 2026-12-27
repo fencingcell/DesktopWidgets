@@ -15,7 +15,7 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="系统监测" Style="{StaticResource WidgetTitleStyle}" VerticalAlignment="Center" />
+                    <TextBlock x:Name="SysTitleText" Text="系统监测" Style="{StaticResource WidgetTitleStyle}" VerticalAlignment="Center" />
                     <TextBlock x:Name="GpuNameText"
                                Grid.Column="1"
                                HorizontalAlignment="Right"
@@ -95,7 +95,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="内存" Style="{StaticResource WidgetTitleStyle}" FontSize="11" />
+                        <TextBlock x:Name="MemoryLabelText" Text="内存" Style="{StaticResource WidgetTitleStyle}" FontSize="11" />
                         <TextBlock x:Name="MemoryText"
                                    Grid.Column="1"
                                    HorizontalAlignment="Right"

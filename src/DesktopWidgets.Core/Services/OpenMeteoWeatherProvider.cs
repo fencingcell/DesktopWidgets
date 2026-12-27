@@ -21,7 +21,7 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
         }
     }
 
-    public static string BuildAuthorityWebsiteUrl(WeatherConfig config)
+    public static string BuildAuthorityWebsiteUrl(WeatherConfig config, AppLanguage language = AppLanguage.ZhCN)
     {
         var lat = config.Latitude.ToString("0.####", CultureInfo.InvariantCulture);
         var lon = config.Longitude.ToString("0.####", CultureInfo.InvariantCulture);
@@ -30,7 +30,9 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
         {
             WeatherSiteProvider.ChinaWeather => "https://www.weather.com.cn/",
             WeatherSiteProvider.Windy => $"https://www.windy.com/{lat}/{lon}",
-            _ => $"https://www.msn.cn/zh-cn/weather/forecast/in-{lat},{lon}"
+            _ => language == AppLanguage.EnUS
+                ? $"https://www.msn.com/en-us/weather/forecast/in-{lat},{lon}"
+                : $"https://www.msn.cn/zh-cn/weather/forecast/in-{lat},{lon}"
         };
     }
 
@@ -182,6 +184,9 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
     }
 
     public async Task<IReadOnlyList<GeoCityResult>> SearchCityAsync(string query, CancellationToken ct = default)
+        => await SearchCityAsync(query, AppLanguage.ZhCN, ct).ConfigureAwait(false);
+
+    public async Task<IReadOnlyList<GeoCityResult>> SearchCityAsync(string query, AppLanguage language, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(query))
         {
@@ -191,7 +196,8 @@ public sealed class OpenMeteoWeatherProvider : IWeatherProvider
         try
         {
             var encoded = Uri.EscapeDataString(query.Trim());
-            var url = $"https://geocoding-api.open-meteo.com/v1/search?name={encoded}&count=6&language=zh&format=json";
+            var langParam = language == AppLanguage.EnUS ? "en" : "zh";
+            var url = $"https://geocoding-api.open-meteo.com/v1/search?name={encoded}&count=6&language={langParam}&format=json";
 
             using var resp = await _http.GetAsync(url, ct).ConfigureAwait(false);
             resp.EnsureSuccessStatusCode();

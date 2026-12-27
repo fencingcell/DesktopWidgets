@@ -3,6 +3,7 @@ using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using DesktopWidgets.Core.Config;
+using DesktopWidgets.Core.Localization;
 
 namespace DesktopWidgets.App.Services;
 
@@ -11,10 +12,15 @@ public sealed class TrayController : IDisposable
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _lockItem;
+    private readonly ToolStripMenuItem _widgetsMenu;
     private readonly ToolStripMenuItem _sysItem;
     private readonly ToolStripMenuItem _mediaItem;
     private readonly ToolStripMenuItem _batteryItem;
     private readonly ToolStripMenuItem _weatherItem;
+    private readonly ToolStripMenuItem _refreshItem;
+    private readonly ToolStripMenuItem _resetLayoutItem;
+    private readonly ToolStripMenuItem _settingsItem;
+    private readonly ToolStripMenuItem _exitItem;
     private readonly Icon _generatedIcon;
     private bool _suppressChecks;
 
@@ -33,38 +39,38 @@ public sealed class TrayController : IDisposable
         _generatedIcon = CreateTrayIcon();
 
         _menu = new ContextMenuStrip();
-        _lockItem = new ToolStripMenuItem("锁定卡片布局") { Font = new Font(_menu.Font, FontStyle.Bold) };
+        _lockItem = new ToolStripMenuItem("Lock Layout") { Font = new Font(_menu.Font, FontStyle.Bold) };
         _lockItem.Click += (_, _) => ToggleLockRequested?.Invoke();
 
-        var widgetsMenu = new ToolStripMenuItem("显示小组件");
-        _sysItem = CreateToggleItem("系统硬件监控", "system");
-        _mediaItem = CreateToggleItem("音乐媒体控制", "media");
-        _batteryItem = CreateToggleItem("无线设备电量", "battery");
-        _weatherItem = CreateToggleItem("天气预报", "weather");
-        widgetsMenu.DropDownItems.AddRange([_sysItem, _mediaItem, _batteryItem, _weatherItem]);
+        _widgetsMenu = new ToolStripMenuItem("Widgets");
+        _sysItem = CreateToggleItem("System Monitor", "system");
+        _mediaItem = CreateToggleItem("Media Controls", "media");
+        _batteryItem = CreateToggleItem("Wireless Battery", "battery");
+        _weatherItem = CreateToggleItem("Weather", "weather");
+        _widgetsMenu.DropDownItems.AddRange([_sysItem, _mediaItem, _batteryItem, _weatherItem]);
 
-        var refreshItem = new ToolStripMenuItem("立即刷新全部数据");
-        refreshItem.Click += (_, _) => RefreshAllRequested?.Invoke();
+        _refreshItem = new ToolStripMenuItem("Refresh All");
+        _refreshItem.Click += (_, _) => RefreshAllRequested?.Invoke();
 
-        var resetLayoutItem = new ToolStripMenuItem("重置为右侧齐平纵列");
-        resetLayoutItem.Click += (_, _) => ResetLayoutRequested?.Invoke();
+        _resetLayoutItem = new ToolStripMenuItem("Reset Layout");
+        _resetLayoutItem.Click += (_, _) => ResetLayoutRequested?.Invoke();
 
-        var settingsItem = new ToolStripMenuItem("打开设置...");
-        settingsItem.Click += (_, _) => OpenSettingsRequested?.Invoke();
+        _settingsItem = new ToolStripMenuItem("Settings...");
+        _settingsItem.Click += (_, _) => OpenSettingsRequested?.Invoke();
 
-        var exitItem = new ToolStripMenuItem("退出 DesktopWidgets");
-        exitItem.Click += (_, _) => ExitRequested?.Invoke();
+        _exitItem = new ToolStripMenuItem("Exit");
+        _exitItem.Click += (_, _) => ExitRequested?.Invoke();
 
         _menu.Items.AddRange(
         [
             _lockItem,
             new ToolStripSeparator(),
-            widgetsMenu,
-            refreshItem,
-            resetLayoutItem,
-            settingsItem,
+            _widgetsMenu,
+            _refreshItem,
+            _resetLayoutItem,
+            _settingsItem,
             new ToolStripSeparator(),
-            exitItem
+            _exitItem
         ]);
 
         _notifyIcon = new NotifyIcon
@@ -90,11 +96,22 @@ public sealed class TrayController : IDisposable
         _suppressChecks = true;
         try
         {
+            var s = AppStrings.For(config.General.Language);
             var locked = config.General.LayoutLocked;
-            _lockItem.Text = locked ? "🔓 解锁卡片（进入拖拽编辑）" : "🔒 锁定卡片（开启防误触）";
-            _notifyIcon.Text = locked
-                ? "DesktopWidgets - 已锁定（左键解锁）"
-                : "DesktopWidgets - 编辑模式（左键锁定）";
+
+            _lockItem.Text = locked ? s.TrayUnlockMenu : s.TrayLockMenu;
+            var tooltip = locked ? s.TrayLockedTooltip : s.TrayEditTooltip;
+            _notifyIcon.Text = tooltip.Length > 63 ? tooltip[..63] : tooltip;
+
+            _widgetsMenu.Text = s.TrayWidgetsSubmenu;
+            _sysItem.Text = s.TraySysMonitor;
+            _mediaItem.Text = s.TrayMedia;
+            _batteryItem.Text = s.TrayBattery;
+            _weatherItem.Text = s.TrayWeather;
+            _refreshItem.Text = s.TrayRefreshAll;
+            _resetLayoutItem.Text = s.TrayResetLayout;
+            _settingsItem.Text = s.TrayOpenSettings;
+            _exitItem.Text = s.TrayExit;
 
             _sysItem.Checked = config.SystemMonitor.Enabled;
             _mediaItem.Checked = config.MediaWidget.Enabled;
@@ -105,15 +122,6 @@ public sealed class TrayController : IDisposable
         {
             _suppressChecks = false;
         }
-    }
-
-    public void ShowBalloon(string title, string message)
-    {
-        try
-        {
-            _notifyIcon.ShowBalloonTip(2500, title, message, ToolTipIcon.Info);
-        }
-        catch { }
     }
 
     private ToolStripMenuItem CreateToggleItem(string text, string widgetId)

@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
+using DesktopWidgets.Core.Config;
+using DesktopWidgets.Core.Localization;
 using DesktopWidgets.Core.Logging;
 using DesktopWidgets.Core.Models;
 using DesktopWidgets.Core.Services;
@@ -13,7 +15,16 @@ public partial class SystemMonitorWidget : WidgetWindowBase
     public SystemMonitorWidget() : base("system")
     {
         InitializeComponent();
-        ToolTip = "点击打开 Windows 任务管理器";
+        ApplyLanguage(AppLanguage.ZhCN);
+    }
+
+    public void ApplyLanguage(AppLanguage language)
+    {
+        var s = AppStrings.For(language);
+        SysTitleText.Text = s.SysTitle;
+        MemoryLabelText.Text = s.SysMemory;
+        HoverHintText.Text = s.SysOpenTaskMgrHint;
+        ToolTip = s.SysTooltip;
     }
 
     protected override void OnHoverStateChanged(bool isHovered)

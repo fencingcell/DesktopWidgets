@@ -1,5 +1,8 @@
 using System.Windows;
+using DesktopWidgets.Core.Config;
+using DesktopWidgets.Core.Localization;
 using DesktopWidgets.Core.Models;
+using DesktopWidgets.Core.Services;
 
 namespace DesktopWidgets.App.Views;
 
@@ -7,36 +10,61 @@ public partial class WeatherWidget : WidgetWindowBase
 {
     public sealed record HourlyRow(string TimeText, int WeatherCode, string TempText);
 
+    private AppLanguage _language = AppLanguage.ZhCN;
+    private WeatherSnapshot? _lastSnapshot;
+    private string _lastFallbackCity = string.Empty;
+
     public event Action? OpenWeatherSiteRequested;
     protected override bool HasClickAction => true;
 
     public WeatherWidget() : base("weather")
     {
         InitializeComponent();
-        ToolTip = "点击跳转权威天气详情页";
+        ApplyLanguage(AppLanguage.ZhCN);
+    }
+
+    public void ApplyLanguage(AppLanguage language)
+    {
+        _language = language;
+        var s = AppStrings.For(language);
+        ToolTip = s.WeatherClickTooltip;
+        StaleDot.ToolTip = s.WeatherStaleTooltip;
+        UpdateSnapshot(_lastSnapshot, string.IsNullOrWhiteSpace(_lastFallbackCity) ? s.WeatherLocating : _lastFallbackCity);
     }
 
     protected override void OnCardClicked() => OpenWeatherSiteRequested?.Invoke();
 
     public void UpdateSnapshot(WeatherSnapshot? snapshot, string fallbackCity)
     {
+        _lastSnapshot = snapshot;
+        _lastFallbackCity = fallbackCity;
+        var s = AppStrings.For(_language);
+
         if (snapshot is null)
         {
-            CityText.Text = fallbackCity;
+            CityText.Text = string.IsNullOrWhiteSpace(fallbackCity) ? s.WeatherLocating : fallbackCity;
             TempText.Text = "--°";
             CurrentWeatherIcon.WeatherCode = 2;
-            ConditionText.Text = "等待联网刷新";
-            HighLowText.Text = "湿度 --%";
+            ConditionText.Text = s.WeatherWaitingNetwork;
+            HighLowText.Text = s.WeatherHumidityPlaceholder;
             StaleDot.Visibility = Visibility.Visible;
             HourlyList.ItemsSource = null;
             return;
         }
 
+        var (localizedCondition, _) = WmoWeatherCodeMapper.Map(snapshot.WeatherCode, _language);
         CityText.Text = snapshot.CityName;
         TempText.Text = $"{Math.Round(snapshot.TemperatureCelsius):0}°";
         CurrentWeatherIcon.WeatherCode = snapshot.WeatherCode;
-        ConditionText.Text = $"{snapshot.ConditionText} · 体感 {Math.Round(snapshot.ApparentTemperatureCelsius):0}°";
-        HighLowText.Text = $"最高 {Math.Round(snapshot.TodayMaxCelsius):0}°  最低 {Math.Round(snapshot.TodayMinCelsius):0}° · 湿度 {snapshot.HumidityPercent}%";
+        ConditionText.Text = string.Format(
+            s.WeatherFeelsLikeFormat,
+            localizedCondition,
+            Math.Round(snapshot.ApparentTemperatureCelsius));
+        HighLowText.Text = string.Format(
+            s.WeatherHighLowHumidityFormat,
+            Math.Round(snapshot.TodayMaxCelsius),
+            Math.Round(snapshot.TodayMinCelsius),
+            snapshot.HumidityPercent);
         StaleDot.Visibility = snapshot.IsStale ? Visibility.Visible : Visibility.Collapsed;
 
         HourlyList.ItemsSource = snapshot.UpcomingHours

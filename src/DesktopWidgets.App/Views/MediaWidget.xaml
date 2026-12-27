@@ -43,7 +43,8 @@
                                    HorizontalAlignment="Center"
                                    VerticalAlignment="Center" />
                     </Border>
-                    <TextBlock Text="暂无正在播放的媒体"
+                    <TextBlock x:Name="IdleStatusText"
+                               Text="暂无正在播放的媒体"
                                FontSize="12"
                                Style="{StaticResource TabularBodyTextStyle}"
                                Foreground="{DynamicResource MutedTextBrush}"

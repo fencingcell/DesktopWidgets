@@ -241,11 +241,20 @@ public sealed class WidgetManager : IDisposable
     public Task<IReadOnlyList<WirelessDiagnosticEntry>> DiagnoseWirelessAsync(CancellationToken ct = default)
         => _batteryAggregator.DiagnoseAllAsync(ct);
 
-    public Task<IReadOnlyList<GeoCityResult>> SearchWeatherCityAsync(string query, CancellationToken ct = default)
-        => _weatherProvider.SearchCityAsync(query, ct);
+    public Task<IReadOnlyList<GeoCityResult>> SearchWeatherCityAsync(string query, AppLanguage language, CancellationToken ct = default)
+        => _weatherProvider.SearchCityAsync(query, language, ct);
 
-    public Task<GeoCityResult?> DetectCurrentIpLocationAsync(CancellationToken ct = default)
-        => _ipGeolocationService.DetectCurrentLocationAsync(ct);
+    public Task<GeoCityResult?> DetectCurrentIpLocationAsync(AppLanguage language, CancellationToken ct = default)
+        => _ipGeolocationService.DetectCurrentLocationAsync(language, ct);
+
+    public void ApplyLanguageLive(AppLanguage language)
+    {
+        _config.General.Language = language;
+        _configStore.Save(_config);
+        ApplyLanguageToAllOpenWidgets(language);
+        _tray.SyncState(_config);
+        _ = RefreshWeatherAsync();
+    }
 
     public Task<CustomApiSnapshot> TestCustomApiAsync(CustomApiWidgetConfig cfg, CancellationToken ct = default)
         => _customApiClient.TestFetchAsync(cfg, ct);
@@ -271,6 +280,7 @@ public sealed class WidgetManager : IDisposable
         if (_config.SystemMonitor.Enabled)
         {
             _systemWidget ??= CreateWidget(() => new SystemMonitorWidget());
+            _systemWidget.ApplyLanguage(_config.General.Language);
             _systemWidget.ApplyPresentation(_config.General, _config.SystemMonitor);
             if (!_systemWidget.IsVisible) _systemWidget.Show();
         }
@@ -290,6 +300,7 @@ public sealed class WidgetManager : IDisposable
                 _mediaWidget.PlayPauseRequested += () => _mediaProvider.TogglePlayPauseAsync(_cts.Token);
                 _mediaWidget.NextRequested += () => _mediaProvider.NextTrackAsync(_cts.Token);
             }
+            _mediaWidget.ApplyLanguage(_config.General.Language);
             _mediaWidget.ApplyPresentation(_config.General, _config.MediaWidget);
             _mediaWidget.SetHideWhenIdle(_config.Media.HideWhenIdle);
             _mediaWidget.UpdateSnapshot(_mediaProvider.Current);
@@ -305,6 +316,7 @@ public sealed class WidgetManager : IDisposable
         if (_config.BatteryWidget.Enabled)
         {
             _batteryWidget ??= CreateWidget(() => new BatteryWidget());
+            _batteryWidget.ApplyLanguage(_config.General.Language);
             _batteryWidget.ApplyPresentation(_config.General, _config.BatteryWidget);
             _batteryWidget.UpdateDevices(_lastBatteryDevices, _config.Battery.LowBatteryThreshold, _config.Battery.HideWhenEmpty);
             if (!_batteryWidget.IsVisible) _batteryWidget.Show();
@@ -323,6 +335,7 @@ public sealed class WidgetManager : IDisposable
                 _weatherWidget = CreateWidget(() => new WeatherWidget());
                 _weatherWidget.OpenWeatherSiteRequested += OpenAuthorityWeatherWebsite;
             }
+            _weatherWidget.ApplyLanguage(_config.General.Language);
             _weatherWidget.ApplyPresentation(_config.General, _config.WeatherWidget);
             _weatherWidget.UpdateSnapshot(_lastWeather, _config.Weather.CityName);
             if (!_weatherWidget.IsVisible) _weatherWidget.Show();
@@ -345,6 +358,7 @@ public sealed class WidgetManager : IDisposable
                 win = CreateWidget(() => new CustomApiWidget(apiCfg.Id, apiCfg.Title));
                 _customApiWidgets[apiCfg.Id] = win;
             }
+            win.ApplyLanguage(_config.General.Language);
             win.ApplyPresentation(_config.General, apiCfg.Placement);
             if (!win.IsVisible) win.Show();
         }
@@ -593,11 +607,23 @@ public sealed class WidgetManager : IDisposable
         }
     }
 
+    private void ApplyLanguageToAllOpenWidgets(AppLanguage language)
+    {
+        _systemWidget?.ApplyLanguage(language);
+        _mediaWidget?.ApplyLanguage(language);
+        _batteryWidget?.ApplyLanguage(language);
+        _weatherWidget?.ApplyLanguage(language);
+        foreach (var api in _customApiWidgets.Values)
+        {
+            api.ApplyLanguage(language);
+        }
+    }
+
     private void OpenAuthorityWeatherWebsite()
     {
         try
         {
-            var url = OpenMeteoWeatherProvider.BuildAuthorityWebsiteUrl(_config.Weather);
+            var url = OpenMeteoWeatherProvider.BuildAuthorityWebsiteUrl(_config.Weather, _config.General.Language);
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         }
         catch (Exception ex)
@@ -615,7 +641,7 @@ public sealed class WidgetManager : IDisposable
         {
             if (_config.Weather.AutoDetectLocation)
             {
-                var detected = await _ipGeolocationService.DetectCurrentLocationAsync(_cts.Token).ConfigureAwait(false);
+                var detected = await _ipGeolocationService.DetectCurrentLocationAsync(_config.General.Language, _cts.Token).ConfigureAwait(false);
                 if (detected is not null)
                 {
                     var changed = !string.Equals(_config.Weather.CityName, detected.Name, StringComparison.Ordinal) ||

@@ -4,6 +4,13 @@ using System.Text.RegularExpressions;
 namespace DesktopWidgets.Core.Config;
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+public enum AppLanguage
+{
+    ZhCN,
+    EnUS
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum WidgetTheme
 {
     LiquidGlass,
@@ -43,6 +50,7 @@ public sealed class GeneralConfig
     public const double DefaultCardWidth = 280.0;
 
     public int ConfigVersion { get; set; } = 0;
+    public AppLanguage Language { get; set; } = AppLanguage.ZhCN;
     public WidgetTheme Theme { get; set; } = WidgetTheme.LiquidGlass;
     public GlassBackdropMode BackdropMode { get; set; } = GlassBackdropMode.CrystalLiquid;
     public string AccentHex { get; set; } = "#7DD3FC";

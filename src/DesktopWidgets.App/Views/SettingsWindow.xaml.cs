@@ -7,16 +7,22 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Media;
 using DesktopWidgets.App.Services;
 using DesktopWidgets.Core.Config;
+using DesktopWidgets.Core.Localization;
 using DesktopWidgets.Core.Logging;
 using DesktopWidgets.Core.Models;
+using MediaColor = System.Windows.Media.Color;
+using MediaColorConverter = System.Windows.Media.ColorConverter;
 
 namespace DesktopWidgets.App.Views;
 
 public partial class SettingsWindow : Window
 {
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_BORDER_COLOR = 34;
+    private const int DWMWA_CAPTION_COLOR = 35;
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -29,6 +35,8 @@ public partial class SettingsWindow : Window
         public string VidPid { get; init; } = string.Empty;
         public string StatusSummary { get; init; } = string.Empty;
         public string PercentDisplay { get; init; } = "--";
+        public bool IsLiveBattery { get; init; }
+        public bool IsCharging { get; init; }
     }
 
     private readonly WidgetManager _manager;
@@ -37,6 +45,7 @@ public partial class SettingsWindow : Window
     private IReadOnlyList<GeoCityResult> _cityMatches = [];
     private CustomApiWidgetConfig? _selectedApi;
     private DiagnosticRow? _selectedDiag;
+    private bool _isInitializing = true;
 
     public SettingsWindow(WidgetManager manager)
     {
@@ -48,24 +57,38 @@ public partial class SettingsWindow : Window
         _apiItems = new ObservableCollection<CustomApiWidgetConfig>(_draft.CustomApis);
 
         InitializeComponent();
-        SourceInitialized += (_, _) => ApplyDarkTitleBar();
+        SourceInitialized += (_, _) => ApplyDarkWindowChrome();
         BindDraftToUi();
+        ApplyLanguageToUi();
+        _isInitializing = false;
+
         Loaded += async (_, _) => await ScanWirelessAsync();
     }
 
-    private void ApplyDarkTitleBar()
+    private LocalizedStrings L => AppStrings.For(_draft.General.Language);
+
+    private void ApplyDarkWindowChrome()
     {
         try
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             var dark = 1;
             DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
+
+            // Match #0C1018 caption (BGR COLORREF = 0x0018100C) and #222B3D subtle border.
+            var captionColor = 0x0018100C;
+            DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref captionColor, sizeof(int));
+            var borderColor = 0x003D2B22;
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
         }
         catch { }
     }
 
     private void BindDraftToUi()
     {
+        LangZhRadio.IsChecked = _draft.General.Language == AppLanguage.ZhCN;
+        LangEnRadio.IsChecked = _draft.General.Language == AppLanguage.EnUS;
+
         BackdropModeCombo.SelectedIndex = _draft.General.BackdropMode switch
         {
             GlassBackdropMode.CrystalLiquid => 0,
@@ -81,6 +104,7 @@ public partial class SettingsWindow : Window
             _ => 0
         };
         AccentHexBox.Text = _draft.General.AccentHex;
+        UpdateAccentPreviewDot(_draft.General.AccentHex);
         CardWidthSlider.Value = _draft.General.CardWidth;
         OpacitySlider.Value = _draft.General.Opacity;
         UpdateSliderLabels();
@@ -132,6 +156,187 @@ public partial class SettingsWindow : Window
         MediaHideIdleCheck.IsChecked = _draft.Media.HideWhenIdle;
     }
 
+    private void ApplyLanguageToUi()
+    {
+        var s = L;
+
+        Title = s.SettingsWindowTitle;
+        SidebarSubtitleText.Text = s.SidebarSubtitle;
+        NavAppearanceLabel.Text = s.NavAppearance;
+        NavWeatherApiLabel.Text = s.NavWeatherApi;
+        NavWirelessLabel.Text = s.NavWireless;
+        NavLayoutLabel.Text = s.NavLayout;
+
+        // Page titles
+        Page1TitleText.Text = s.NavAppearance;
+        Page2TitleText.Text = s.NavWeatherApi;
+        Page4TitleText.Text = s.NavLayout;
+
+        // Page 1: Appearance & General
+        SecGlassLookText.Text = s.SecGlassLook;
+        SecGlassLookDescText.Text = s.SecGlassLookDesc;
+        LblBackdropModeText.Text = s.LblBackdropMode;
+        UpdateComboLabels(BackdropModeCombo,
+            (OptCrystalLiquidItem, s.OptCrystalLiquid),
+            (OptSoftBlurItem, s.OptSoftBlur),
+            (OptHeavyAcrylicItem, s.OptHeavyAcrylic));
+
+        LblColorThemeText.Text = s.LblColorTheme;
+        UpdateComboLabels(ThemeCombo,
+            (OptThemeLiquidItem, s.OptThemeLiquid),
+            (OptThemeDarkItem, s.OptThemeDark),
+            (OptThemeLightItem, s.OptThemeLight));
+
+        LblAccentColorText.Text = s.LblAccentColor;
+        LblCardWidthText.Text = s.LblCardWidth;
+        LblGlassTintOpacityText.Text = s.LblGlassTintOpacity;
+
+        SecPerfSystemText.Text = s.SecPerfSystem;
+        SecPerfSystemDescText.Text = s.SecPerfSystemDesc;
+        LblSysRefreshRateText.Text = s.LblSysRefreshRate;
+        UpdateComboLabels(SystemRefreshCombo,
+            (OptRefresh1sItem, s.OptRefresh1s),
+            (OptRefresh2sItem, s.OptRefresh2s),
+            (OptRefresh3sItem, s.OptRefresh3s),
+            (OptRefresh5sItem, s.OptRefresh5s));
+
+        LblPauseFullscreenText.Text = s.LblPauseFullscreen;
+        LblPauseFullscreenDescText.Text = s.LblPauseFullscreenDesc;
+        LblLaunchAtStartupText.Text = s.LblLaunchAtStartup;
+        LblLaunchAtStartupDescText.Text = s.LblLaunchAtStartupDesc;
+        LblLockLayoutText.Text = s.LblLockLayout;
+        LblLockLayoutDescText.Text = s.LblLockLayoutDesc;
+
+        // Page 2: Weather & Custom API
+        SecWeatherText.Text = s.SecWeather;
+        SecWeatherDescText.Text = s.SecWeatherDesc;
+        AutoDetectLocationCheck.Content = s.LblAutoIpLocation;
+        DetectIpButton.Content = s.BtnDetectIpNow;
+        LblManualSearchText.Text = s.LblManualSearch;
+        SearchCityButton.Content = s.BtnSearchCity;
+        LblCurrentCityText.Text = s.LblCurrentCity;
+        LblLatitudeText.Text = s.LblLatitude;
+        LblLongitudeText.Text = s.LblLongitude;
+        LblWeatherSiteText.Text = s.LblWeatherSite;
+        UpdateComboLabels(WeatherSiteCombo,
+            (OptSiteMsnItem, s.OptSiteMsn),
+            (OptSiteChinaWeatherItem, s.OptSiteChinaWeather),
+            (OptSiteWindyItem, s.OptSiteWindy));
+        LblRefreshMinutesText.Text = s.LblRefreshMinutes;
+
+        SecCustomApiText.Text = s.SecCustomApi;
+        SecCustomApiDescText.Text = s.SecCustomApiDesc;
+        AddApiCardButton.Content = s.BtnAddApiCard;
+        DeleteApiCardButton.Content = s.Delete;
+        LblApiTitleText.Text = s.LblApiTitle;
+        LblApiIntervalSecText.Text = s.LblApiIntervalSec;
+        LblApiFieldsHintText.Text = s.LblApiFieldsHint;
+        LblApiHeadersHintText.Text = s.LblApiHeadersHint;
+        ApiEnabledCheck.Content = s.Enable;
+        ApplyApiDraftButton.Content = s.BtnApplyApiDraft;
+        TestApiButton.Content = s.BtnTestApiParse;
+
+        // Page 3: Wireless Diagnostics
+        SecWirelessDiagText.Text = s.SecWirelessDiag;
+        SecWirelessDiagDescText.Text = s.SecWirelessDiagDesc;
+        ScanWirelessButton.Content = s.BtnScanWireless;
+        LblRefreshSecText.Text = s.LblRefreshSec;
+        LblLowBatteryPctText.Text = s.LblLowBatteryPct;
+        BatteryHideEmptyCheck.Content = s.LblHideWhenEmpty;
+        ColProvider.Header = s.ColProvider;
+        ColDeviceName.Header = s.ColDeviceName;
+        ColBattery.Header = s.ColBattery;
+        ColVidPidAddr.Header = s.ColVidPidAddr;
+        ColStatus.Header = s.ColStatus;
+        SecDeviceCustomizeText.Text = s.SecDeviceCustomize;
+        LblShortAliasText.Text = s.LblShortAlias;
+        DeviceHiddenCheck.Content = s.LblHideInCard;
+        UpdateDeviceButton.Content = s.BtnUpdateDevice;
+
+        // Re-localize live status cells in diagnostics table if already populated
+        if (WirelessDiagGrid.ItemsSource is IEnumerable<DiagnosticRow> existingRows)
+        {
+            var refreshed = existingRows.Select(r => r.IsLiveBattery
+                ? new DiagnosticRow
+                {
+                    DeviceId = r.DeviceId,
+                    SourceProvider = r.SourceProvider,
+                    Name = r.Name,
+                    VidPid = r.VidPid,
+                    PercentDisplay = r.PercentDisplay,
+                    IsLiveBattery = true,
+                    IsCharging = r.IsCharging,
+                    StatusSummary = r.IsCharging ? s.StatusLiveBatteryCharging : s.StatusLiveBattery
+                }
+                : r).ToList();
+            WirelessDiagGrid.ItemsSource = refreshed;
+        }
+
+        // Page 4: Cards & Layout
+        SecCardsVisibilityText.Text = s.SecCardsVisibility;
+        SecCardsVisibilityDescText.Text = s.SecCardsVisibilityDesc;
+        RowSysNameText.Text = s.TraySysMonitor;
+        RowMediaNameText.Text = s.TrayMedia;
+        RowBatteryNameText.Text = s.TrayBattery;
+        RowWeatherNameText.Text = s.TrayWeather;
+        SysEnabledCheck.Content = s.Enable;
+        MediaEnabledCheck.Content = s.Enable;
+        BatEnabledCheck.Content = s.Enable;
+        WeatherEnabledCheck.Content = s.Enable;
+        SysClickThroughCheck.Content = s.LblClickThroughShort;
+        MediaClickThroughCheck.Content = s.LblClickThroughShort;
+        BatClickThroughCheck.Content = s.LblClickThroughShort;
+        WeatherClickThroughCheck.Content = s.LblClickThroughShort;
+        LblMediaHideIdleText.Text = s.LblMediaHideIdle;
+        LblMediaHideIdleDescText.Text = s.LblMediaHideIdleDesc;
+        SecQuickToolsText.Text = s.SecQuickTools;
+        ResetLayoutButton.Content = s.BtnResetRightStack;
+        OpenDataFolderButton.Content = s.BtnOpenDataFolder;
+
+        // Footer
+        StatusFooterText.Text = s.FooterHint;
+        CancelButton.Content = s.Cancel;
+        SaveButton.Content = s.SaveAndApply;
+    }
+
+    private static void UpdateComboLabels(
+        System.Windows.Controls.ComboBox combo,
+        params (ComboBoxItem Item, string Text)[] updates)
+    {
+        var savedIdx = combo.SelectedIndex;
+        combo.SelectedIndex = -1;
+        foreach (var (item, text) in updates)
+        {
+            item.Content = text;
+        }
+        combo.SelectedIndex = savedIdx;
+    }
+
+    private void OnNavChecked(object sender, RoutedEventArgs e)
+    {
+        if (AppearancePage is null || WeatherApiPage is null || WirelessPage is null || LayoutPage is null)
+        {
+            return;
+        }
+
+        AppearancePage.Visibility = NavAppearanceRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        WeatherApiPage.Visibility = NavWeatherApiRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        WirelessPage.Visibility = NavWirelessRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        LayoutPage.Visibility = NavLayoutRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnLanguageRadioChecked(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing) return;
+
+        var chosen = LangEnRadio.IsChecked == true ? AppLanguage.EnUS : AppLanguage.ZhCN;
+        if (_draft.General.Language == chosen) return;
+
+        _draft.General.Language = chosen;
+        ApplyLanguageToUi();
+        _manager.ApplyLanguageLive(chosen);
+    }
+
     private void UpdateSliderLabels()
     {
         if (CardWidthLabel is not null)
@@ -144,26 +349,40 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void UpdateAccentPreviewDot(string? hex)
+    {
+        if (AccentPreviewDot is null || string.IsNullOrWhiteSpace(hex)) return;
+        try
+        {
+            var color = (MediaColor)MediaColorConverter.ConvertFromString(hex.Trim());
+            AccentPreviewDot.Fill = new SolidColorBrush(color);
+        }
+        catch { }
+    }
+
     private void OnSlidersChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateSliderLabels();
+
+    private void OnAccentHexChanged(object sender, TextChangedEventArgs e) => UpdateAccentPreviewDot(AccentHexBox.Text);
 
     private void OnAccentPresetClick(object sender, RoutedEventArgs e)
     {
         if (sender is System.Windows.Controls.Button btn && btn.Tag is string hex)
         {
             AccentHexBox.Text = hex;
+            UpdateAccentPreviewDot(hex);
         }
     }
 
     private async void OnDetectIpLocationClick(object sender, RoutedEventArgs e)
     {
         DetectIpButton.IsEnabled = false;
-        StatusFooterText.Text = "正在根据本机公网 IP 自动识别所在城市...";
+        StatusFooterText.Text = L.MsgDetectingIp;
         try
         {
-            var loc = await _manager.DetectCurrentIpLocationAsync();
+            var loc = await _manager.DetectCurrentIpLocationAsync(_draft.General.Language);
             if (loc is null)
             {
-                StatusFooterText.Text = "IP 定位暂时超时，请稍后再试或使用下方手动搜索。";
+                StatusFooterText.Text = L.MsgDetectIpFailed;
                 return;
             }
 
@@ -171,7 +390,12 @@ public partial class SettingsWindow : Window
             WeatherLatBox.Text = loc.Latitude.ToString("0.####", CultureInfo.InvariantCulture);
             WeatherLonBox.Text = loc.Longitude.ToString("0.####", CultureInfo.InvariantCulture);
             CitySearchBox.Text = loc.Name;
-            StatusFooterText.Text = $"已识别当前位置：{loc.DisplayName} ({loc.Latitude:0.##}, {loc.Longitude:0.##})";
+            StatusFooterText.Text = string.Format(
+                CultureInfo.CurrentCulture,
+                L.MsgDetectIpSuccessFormat,
+                loc.DisplayName,
+                loc.Latitude,
+                loc.Longitude);
         }
         finally
         {
@@ -185,21 +409,21 @@ public partial class SettingsWindow : Window
         if (string.IsNullOrWhiteSpace(query)) return;
 
         SearchCityButton.IsEnabled = false;
-        StatusFooterText.Text = $"正在搜索城市 \"{query}\"...";
+        StatusFooterText.Text = string.Format(CultureInfo.CurrentCulture, L.MsgSearchingCityFormat, query);
         try
         {
-            _cityMatches = await _manager.SearchWeatherCityAsync(query);
+            _cityMatches = await _manager.SearchWeatherCityAsync(query, _draft.General.Language);
             if (_cityMatches.Count == 0)
             {
                 CitySearchResultsCombo.Visibility = Visibility.Collapsed;
-                StatusFooterText.Text = "未找到匹配城市，请尝试英文或拼音名称（如 Beijing / Shanghai）。";
+                StatusFooterText.Text = L.MsgNoCityMatch;
                 return;
             }
 
             CitySearchResultsCombo.ItemsSource = _cityMatches.Select(c => c.DisplayName).ToList();
             CitySearchResultsCombo.Visibility = Visibility.Visible;
             CitySearchResultsCombo.SelectedIndex = 0;
-            StatusFooterText.Text = $"找到 {_cityMatches.Count} 个匹配城市。";
+            StatusFooterText.Text = string.Format(CultureInfo.CurrentCulture, L.MsgCityMatchesFormat, _cityMatches.Count);
         }
         finally
         {
@@ -220,13 +444,14 @@ public partial class SettingsWindow : Window
 
     private void OnAddCustomApiClick(object sender, RoutedEventArgs e)
     {
+        var isEn = _draft.General.Language == AppLanguage.EnUS;
         var item = new CustomApiWidgetConfig
         {
             Id = Guid.NewGuid().ToString("N")[..8],
-            Title = $"自定义 API #{_apiItems.Count + 1}",
+            Title = isEn ? $"Custom API #{_apiItems.Count + 1}" : $"自定义 API #{_apiItems.Count + 1}",
             Url = "https://api.github.com/zen",
             RefreshSeconds = 120,
-            Fields = [new CustomApiFieldMapping { Label = "内容", JsonPath = "", Prefix = "", Suffix = "" }]
+            Fields = [new CustomApiFieldMapping { Label = isEn ? "Value" : "内容", JsonPath = "", Prefix = "", Suffix = "" }]
         };
         _apiItems.Add(item);
         CustomApiListBox.SelectedItem = item;
@@ -304,7 +529,7 @@ public partial class SettingsWindow : Window
     private void OnApplyApiDraftClick(object sender, RoutedEventArgs e)
     {
         ApplyCurrentApiEditorToSelected();
-        StatusFooterText.Text = "已暂存当前自定义 API 修改（点击右下角“保存并立即生效”写入配置）。";
+        StatusFooterText.Text = L.MsgApiDraftSaved;
     }
 
     private async void OnTestCustomApiClick(object sender, RoutedEventArgs e)
@@ -313,18 +538,20 @@ public partial class SettingsWindow : Window
         ApplyCurrentApiEditorToSelected();
 
         TestApiButton.IsEnabled = false;
-        ApiTestOutputText.Text = "正在请求并解析 JSON...";
+        ApiTestOutputText.Text = L.MsgApiTesting;
         try
         {
             var res = await _manager.TestCustomApiAsync(_selectedApi);
             if (!string.IsNullOrWhiteSpace(res.LastError))
             {
-                ApiTestOutputText.Text = $"请求失败：{res.LastError}";
+                ApiTestOutputText.Text = string.Format(CultureInfo.CurrentCulture, L.MsgApiTestFailFormat, res.LastError);
             }
             else
             {
                 var summary = string.Join("  |  ", res.Values.Select(v => $"{v.Label}: {v.FormattedValue}"));
-                ApiTestOutputText.Text = string.IsNullOrWhiteSpace(summary) ? "请求成功（未配置字段映射）" : $"解析成功 → {summary}";
+                ApiTestOutputText.Text = string.IsNullOrWhiteSpace(summary)
+                    ? L.MsgApiTestOkNoFields
+                    : string.Format(CultureInfo.CurrentCulture, L.MsgApiTestOkFormat, summary);
             }
         }
         finally
@@ -342,6 +569,7 @@ public partial class SettingsWindow : Window
         {
             var diag = await _manager.DiagnoseWirelessAsync();
             var liveDevices = _manager.LastBatteryDevices;
+            var s = L;
 
             var rows = new List<DiagnosticRow>();
             var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -355,8 +583,10 @@ public partial class SettingsWindow : Window
                     SourceProvider = d.SourceProvider,
                     Name = d.Name,
                     VidPid = d.HardwareKey ?? "-",
-                    StatusSummary = d.IsCharging == true ? "实时电量可读 (充电中)" : "实时电量可读",
-                    PercentDisplay = $"{d.Percentage}%"
+                    StatusSummary = d.IsCharging == true ? s.StatusLiveBatteryCharging : s.StatusLiveBattery,
+                    PercentDisplay = $"{d.Percentage}%",
+                    IsLiveBattery = true,
+                    IsCharging = d.IsCharging == true
                 });
             }
 
@@ -370,7 +600,9 @@ public partial class SettingsWindow : Window
                     Name = item.Name,
                     VidPid = item.VidPid ?? "-",
                     StatusSummary = item.StatusSummary,
-                    PercentDisplay = item.Percentage.HasValue ? $"{item.Percentage}%" : "--"
+                    PercentDisplay = item.Percentage.HasValue ? $"{item.Percentage}%" : "--",
+                    IsLiveBattery = false,
+                    IsCharging = false
                 });
             }
 
@@ -419,13 +651,13 @@ public partial class SettingsWindow : Window
             _draft.Battery.HiddenDeviceIds.Add(_selectedDiag.DeviceId);
         }
 
-        StatusFooterText.Text = $"已更新设备 \"{_selectedDiag.Name}\" 定制规则，请点击“保存并立即生效”。";
+        StatusFooterText.Text = string.Format(CultureInfo.CurrentCulture, L.MsgDeviceUpdatedFormat, _selectedDiag.Name);
     }
 
     private void OnResetLayoutClick(object sender, RoutedEventArgs e)
     {
         _manager.ResetRightStackLayout();
-        StatusFooterText.Text = "已按统一宽度重新沿右侧纵向对齐所有卡片。";
+        StatusFooterText.Text = L.MsgLayoutResetDone;
     }
 
     private void OnOpenDataFolderClick(object sender, RoutedEventArgs e)
@@ -448,6 +680,7 @@ public partial class SettingsWindow : Window
     {
         ApplyCurrentApiEditorToSelected();
 
+        _draft.General.Language = LangEnRadio.IsChecked == true ? AppLanguage.EnUS : AppLanguage.ZhCN;
         _draft.General.BackdropMode = BackdropModeCombo.SelectedIndex switch
         {
             0 => GlassBackdropMode.CrystalLiquid,
