@@ -30,3 +30,6 @@ dotnet test tests\DesktopWidgets.Tests\DesktopWidgets.Tests.csproj -c Release
 - **左键单击系统托盘图标**：一键切换「🔒 锁定布局（开启防误触与鼠标穿透）」/「🔓 解锁拖拽」。
 - **双击或右键系统托盘图标**：打开设置窗口（外观主题、统一卡片宽度、透明度/毛玻璃、城市搜索、自定义 API、无线设备诊断、开机自启等）。
 - **配置文件路径**：`%AppData%\DesktopWidgets\config.json`（若在 `.exe` 同目录放置 `config.json` 则自动启用便携模式）；日志位于 `%AppData%\DesktopWidgets\logs\app.log`。
+
+## 开发标准与二次扩展
+如需了解完整项目标准、Win11 液态玻璃 GPU 着色器与硬件采集原理，以及后续如何扩展新小组件或新无线设备电量协议，请阅读 [PROJECT_GUIDE.md](./PROJECT_GUIDE.md)。
