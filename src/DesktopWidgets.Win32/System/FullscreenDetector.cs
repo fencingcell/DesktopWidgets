@@ -1,37 +1,18 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using DesktopWidgets.Core.Services;
 using DesktopWidgets.Win32.Interop;
 
 namespace DesktopWidgets.Win32.Shell;
 
 public sealed class FullscreenDetector
 {
-    private static readonly HashSet<string> IgnoredShellClasses = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Progman",
-        "WorkerW",
-        "Shell_TrayWnd",
-        "Shell_SecondaryTrayWnd",
-        "NotifyIconOverflowWindow",
-        "Windows.UI.Core.CoreWindow",
-        "XamlExplorerHostIslandWindow"
-    };
-
     private readonly uint _currentPid = (uint)Environment.ProcessId;
+    private uint _cachedPid;
+    private string? _cachedProcessName;
 
     public bool IsFullscreenActive()
     {
-        // Fast check for D3D exclusive fullscreen games and presentation mode.
-        if (NativeMethods.SHQueryUserNotificationState(out var state) == 0)
-        {
-            if (state is NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN
-                or NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_BUSY
-                or NativeMethods.QUERY_USER_NOTIFICATION_STATE.QUNS_PRESENTATION_MODE)
-            {
-                return true;
-            }
-        }
-
-        // Fallback check for borderless-windowed fullscreen games/videos covering an entire monitor.
         var fg = NativeMethods.GetForegroundWindow();
         if (fg == IntPtr.Zero || NativeMethods.IsIconic(fg) || !NativeMethods.IsWindowVisible(fg))
         {
@@ -39,23 +20,53 @@ public sealed class FullscreenDetector
         }
 
         NativeMethods.GetWindowThreadProcessId(fg, out var pid);
-        if (pid == _currentPid)
-        {
-            return false;
-        }
-
+        var isOwn = pid == _currentPid;
         var cls = NativeMethods.GetWindowClassName(fg);
-        if (IgnoredShellClasses.Contains(cls))
+        var procName = isOwn ? "DesktopWidgets" : ResolveProcessName(pid);
+
+        var qunsState = -1;
+        if (NativeMethods.SHQueryUserNotificationState(out var state) == 0)
+        {
+            qunsState = (int)state;
+        }
+
+        var coversFullMonitor = DoesWindowCoverFullMonitor(fg);
+
+        return FullscreenRules.ShouldTreatAsFullscreen(
+            hasForegroundWindow: true,
+            isOwnProcess: isOwn,
+            foregroundClassName: cls,
+            foregroundProcessName: procName,
+            qunsState: qunsState,
+            foregroundCoversFullMonitor: coversFullMonitor);
+    }
+
+    private string? ResolveProcessName(uint pid)
+    {
+        if (pid == 0) return null;
+        if (pid == _cachedPid) return _cachedProcessName;
+
+        try
+        {
+            using var proc = Process.GetProcessById((int)pid);
+            _cachedPid = pid;
+            _cachedProcessName = proc.ProcessName;
+            return _cachedProcessName;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool DoesWindowCoverFullMonitor(IntPtr hwnd)
+    {
+        if (!NativeMethods.GetWindowRect(hwnd, out var winRect))
         {
             return false;
         }
 
-        if (!NativeMethods.GetWindowRect(fg, out var winRect))
-        {
-            return false;
-        }
-
-        var monitor = NativeMethods.MonitorFromWindow(fg, NativeMethods.MONITOR_DEFAULTTONEAREST);
+        var monitor = NativeMethods.MonitorFromWindow(hwnd, NativeMethods.MONITOR_DEFAULTTONEAREST);
         if (monitor == IntPtr.Zero)
         {
             return false;
