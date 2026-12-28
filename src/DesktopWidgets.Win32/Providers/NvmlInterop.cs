@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using DesktopWidgets.Core.Logging;
+using DesktopWidgets.Core.Services;
 
 namespace DesktopWidgets.Win32.Providers;
 
@@ -9,7 +10,8 @@ public readonly record struct GpuReading(
     double? TemperatureCelsius,
     double? MemoryUsedGb,
     double? MemoryTotalGb,
-    string Name);
+    string Name,
+    double? PowerWatts = null);
 
 internal sealed unsafe class NvmlInterop : IDisposable
 {
@@ -38,6 +40,7 @@ internal sealed unsafe class NvmlInterop : IDisposable
     private delegate int NvmlDeviceGetUtilizationRatesDelegate(IntPtr device, out NvmlUtilization utilization);
     private delegate int NvmlDeviceGetMemoryInfoDelegate(IntPtr device, out NvmlMemory memory);
     private delegate int NvmlDeviceGetTemperatureDelegate(IntPtr device, uint sensorType, out uint temp);
+    private delegate int NvmlDeviceGetPowerUsageDelegate(IntPtr device, out uint powerMilliwatts);
 
     private IntPtr _libHandle;
     private IntPtr _deviceHandle;
@@ -48,6 +51,7 @@ internal sealed unsafe class NvmlInterop : IDisposable
     private NvmlDeviceGetUtilizationRatesDelegate? _getUtil;
     private NvmlDeviceGetMemoryInfoDelegate? _getMem;
     private NvmlDeviceGetTemperatureDelegate? _getTemp;
+    private NvmlDeviceGetPowerUsageDelegate? _getPower;
 
     public bool IsAvailable => _initialized && _deviceHandle != IntPtr.Zero;
 
@@ -87,6 +91,7 @@ internal sealed unsafe class NvmlInterop : IDisposable
             _getUtil = GetExport<NvmlDeviceGetUtilizationRatesDelegate>("nvmlDeviceGetUtilizationRates");
             _getMem = GetExport<NvmlDeviceGetMemoryInfoDelegate>("nvmlDeviceGetMemoryInfo");
             _getTemp = GetExport<NvmlDeviceGetTemperatureDelegate>("nvmlDeviceGetTemperature");
+            _getPower = GetExport<NvmlDeviceGetPowerUsageDelegate>("nvmlDeviceGetPowerUsage");
 
             if (init is null || getCount is null || getHandle is null || init() != 0)
             {
@@ -119,7 +124,7 @@ internal sealed unsafe class NvmlInterop : IDisposable
                         var parsed = Encoding.UTF8.GetString(buf[..len]).Trim();
                         if (!string.IsNullOrWhiteSpace(parsed))
                         {
-                            _gpuName = parsed.Replace("NVIDIA GeForce ", "", StringComparison.OrdinalIgnoreCase);
+                            _gpuName = SystemPowerResolver.CleanGpuName(parsed);
                         }
                     }
                 }
@@ -161,7 +166,13 @@ internal sealed unsafe class NvmlInterop : IDisposable
                 memTotalGb = Math.Round(mem.Total / gib, 2);
             }
 
-            return new GpuReading(utilPct, tempC, memUsedGb, memTotalGb, _gpuName);
+            double? powerWatts = null;
+            if (_getPower is not null && _getPower(_deviceHandle, out var powerMw) == 0 && powerMw is > 0 and < 1_500_000)
+            {
+                powerWatts = Math.Round(powerMw / 1000.0, 1);
+            }
+
+            return new GpuReading(utilPct, tempC, memUsedGb, memTotalGb, _gpuName, powerWatts);
         }
         catch
         {

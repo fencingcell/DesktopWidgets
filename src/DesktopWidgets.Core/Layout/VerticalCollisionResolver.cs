@@ -3,23 +3,30 @@ namespace DesktopWidgets.Core.Layout;
 public sealed record VerticalPushAdjustment(string WidgetId, double NewTop, bool WasPushed);
 
 /// <summary>
-/// Resolves vertical overlaps in stacked columns whenever a widget dynamically grows or shrinks
-/// (e.g. BatteryWidget expanding when a new Bluetooth device connects).
-/// Pushes overlapping widgets below cleanly downward with uniform spacing, and pulls previously
-/// displaced widgets back toward their resting Top when the upper widget shrinks.
+/// Resolves vertical layout in stacked columns whenever a widget dynamically grows, shrinks,
+/// auto-hides (e.g. MediaWidget when idle or BatteryWidget when empty), or reappears.
+/// - Pushes overlapping widgets below cleanly downward with uniform spacing.
+/// - Pulls contiguously stacked widgets below an auto-hidden card smoothly upward to close gaps.
+/// - Preserves intentional large gaps between separate stacks in the same column.
+/// - Relaxes displaced widgets back to their resting Top once upper cards shrink or reappear.
 /// </summary>
 public static class VerticalCollisionResolver
 {
+    public const double DefaultMaxContiguousStackGap = 64.0;
+
     public static IReadOnlyList<VerticalPushAdjustment> Resolve(
-        string resizedWidgetId,
+        string anchorWidgetId,
         IReadOnlyList<WidgetRect> currentWidgets,
         IReadOnlyDictionary<string, double> restingTops,
         ScreenRect workArea,
-        double verticalGap = SnapAlignmentCalculator.DefaultVerticalGap)
+        double verticalGap = SnapAlignmentCalculator.DefaultVerticalGap,
+        IReadOnlySet<string>? hiddenWidgetIds = null,
+        IReadOnlyDictionary<string, double>? restingHeights = null,
+        double maxContiguousStackGap = DefaultMaxContiguousStackGap)
     {
-        var resized = currentWidgets.FirstOrDefault(w =>
-            string.Equals(w.Id, resizedWidgetId, StringComparison.OrdinalIgnoreCase));
-        if (string.IsNullOrEmpty(resized.Id))
+        var anchor = currentWidgets.FirstOrDefault(w =>
+            string.Equals(w.Id, anchorWidgetId, StringComparison.OrdinalIgnoreCase));
+        if (string.IsNullOrEmpty(anchor.Id))
         {
             return [];
         }
@@ -27,51 +34,102 @@ public static class VerticalCollisionResolver
         // Collect all widgets in the same visual column (horizontal overlap >= 40% of narrower width)
         // sorted strictly top-to-bottom by their resting (or current) Top.
         var column = currentWidgets
-            .Where(w => string.Equals(w.Id, resized.Id, StringComparison.OrdinalIgnoreCase) ||
-                        AreInSameColumn(resized, w))
+            .Where(w => string.Equals(w.Id, anchor.Id, StringComparison.OrdinalIgnoreCase) ||
+                        AreInSameColumn(anchor, w))
             .OrderBy(w => restingTops.TryGetValue(w.Id, out var rest) ? rest : w.Top)
             .ThenBy(w => w.Top)
             .ToList();
 
-        var resizedIdx = column.FindIndex(w =>
-            string.Equals(w.Id, resized.Id, StringComparison.OrdinalIgnoreCase));
-        if (resizedIdx < 0 || resizedIdx == column.Count - 1)
+        if (column.Count < 2)
         {
             return [];
         }
 
         var adjustments = new List<VerticalPushAdjustment>();
-        var cursorBottom = resized.Bottom;
 
-        for (var i = resizedIdx + 1; i < column.Count; i++)
+        double? lastVisibleBottom = null;         // Bottom of the most recent visible card in the column (prevents overlap globally)
+        double? lastVisibleBottomInStack = null;  // Bottom of the most recent visible card in the CURRENT contiguous stack
+        double? firstHiddenTopInStack = null;     // RestingTop if the current contiguous stack starts with hidden card(s)
+        double? prevRestingBottom = null;         // Resting bottom of immediately preceding card (visible or hidden)
+        var stackHasHiddenCard = false;
+
+        for (var i = 0; i < column.Count; i++)
         {
             var widget = column[i];
             var restingTop = restingTops.TryGetValue(widget.Id, out var rest) ? rest : widget.Top;
-            var minAllowedTop = cursorBottom + verticalGap;
+            var restingHeight = restingHeights is not null &&
+                                restingHeights.TryGetValue(widget.Id, out var rh) &&
+                                rh > 1.0
+                ? rh
+                : widget.Height;
+
+            var isHidden = hiddenWidgetIds is not null && hiddenWidgetIds.Contains(widget.Id);
+            var isContiguous = prevRestingBottom.HasValue &&
+                               (restingTop - prevRestingBottom.Value) <= maxContiguousStackGap;
+
+            if (!isContiguous)
+            {
+                // Start of an independent vertical stack in the same column — do not pull across deliberate gaps.
+                stackHasHiddenCard = false;
+                firstHiddenTopInStack = null;
+                lastVisibleBottomInStack = null;
+            }
+
+            if (isHidden)
+            {
+                if (!stackHasHiddenCard && !lastVisibleBottomInStack.HasValue)
+                {
+                    firstHiddenTopInStack = restingTop;
+                }
+                stackHasHiddenCard = true;
+                prevRestingBottom = restingTop + restingHeight;
+                continue;
+            }
 
             double desiredTop;
-            bool pushed;
-            if (minAllowedTop > restingTop)
+            if (stackHasHiddenCard)
             {
-                desiredTop = minAllowedTop;
-                pushed = true;
+                if (lastVisibleBottomInStack.HasValue && isContiguous)
+                {
+                    desiredTop = lastVisibleBottomInStack.Value + verticalGap;
+                }
+                else if (firstHiddenTopInStack.HasValue)
+                {
+                    desiredTop = firstHiddenTopInStack.Value;
+                }
+                else
+                {
+                    desiredTop = restingTop;
+                }
+
+                // Still prevent overlapping any visible card higher in the column if an upper stack expanded.
+                if (lastVisibleBottom.HasValue && lastVisibleBottom.Value + verticalGap > desiredTop)
+                {
+                    desiredTop = lastVisibleBottom.Value + verticalGap;
+                }
             }
             else
             {
-                // Upper widget shrank back: smoothly relax toward user's resting Top.
-                desiredTop = restingTop;
-                pushed = false;
+                var minAllowedTop = lastVisibleBottom.HasValue
+                    ? lastVisibleBottom.Value + verticalGap
+                    : double.NegativeInfinity;
+
+                desiredTop = minAllowedTop > restingTop ? minAllowedTop : restingTop;
             }
 
             var maxTop = Math.Max(workArea.Top, workArea.Bottom - widget.Height);
             desiredTop = Math.Clamp(desiredTop, workArea.Top, maxTop);
+            var roundedTop = Math.Round(desiredTop);
+            var wasPushed = roundedTop > restingTop + 0.5;
 
-            if (Math.Abs(desiredTop - widget.Top) >= 0.5)
+            if (Math.Abs(roundedTop - widget.Top) >= 0.5)
             {
-                adjustments.Add(new VerticalPushAdjustment(widget.Id, Math.Round(desiredTop), pushed));
+                adjustments.Add(new VerticalPushAdjustment(widget.Id, roundedTop, wasPushed));
             }
 
-            cursorBottom = desiredTop + widget.Height;
+            lastVisibleBottom = roundedTop + widget.Height;
+            lastVisibleBottomInStack = roundedTop + widget.Height;
+            prevRestingBottom = restingTop + restingHeight;
         }
 
         return adjustments;

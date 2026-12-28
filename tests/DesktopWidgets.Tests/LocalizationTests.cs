@@ -19,6 +19,9 @@ public sealed class LocalizationTests
         Assert.Equal("WIRELESS", en.BatteryTitle);
         Assert.NotEqual(zh.SaveAndApply, en.SaveAndApply);
         Assert.NotEqual(zh.TrayOpenSettings, en.TrayOpenSettings);
+        Assert.NotEqual(zh.CalendarTitle, en.CalendarTitle);
+        Assert.NotEqual(zh.TrayCalendar, en.TrayCalendar);
+        Assert.NotEqual(zh.NavCalendar, en.NavCalendar);
 
         // Verify every string property on both locales is populated.
         foreach (var prop in typeof(LocalizedStrings).GetProperties())

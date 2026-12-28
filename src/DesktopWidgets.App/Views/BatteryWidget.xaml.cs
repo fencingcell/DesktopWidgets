@@ -61,13 +61,21 @@ public partial class BatteryWidget : WidgetWindowBase
 
         if (devices.Count == 0)
         {
+            if (_hideWhenEmpty)
+            {
+                SetAutoHidden(true);
+            }
+
             DevicesList.ItemsSource = null;
             EmptyText.Visibility = Visibility.Visible;
-            Opacity = _hideWhenEmpty ? 0 : 1;
+
+            if (!_hideWhenEmpty)
+            {
+                SetAutoHidden(false);
+            }
             return;
         }
 
-        Opacity = 1;
         EmptyText.Visibility = Visibility.Collapsed;
 
         var accent = TryFindResource("ProgressFillBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.DeepSkyBlue;
@@ -91,6 +99,7 @@ public partial class BatteryWidget : WidgetWindowBase
         }).ToList();
 
         DevicesList.ItemsSource = rows;
+        SetAutoHidden(false);
     }
 
     private static string MapCategoryGlyph(WirelessDeviceCategory category) => category switch

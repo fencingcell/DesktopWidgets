@@ -42,6 +42,45 @@ public enum WeatherSiteProvider
     Windy
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum CalendarViewMode
+{
+    MinimalMonth,
+    CompactAgenda,
+    ExpandedMonthAgenda
+}
+
+public sealed class IcloudCalDavConfig
+{
+    public bool Enabled { get; set; } = false;
+    public string AppleId { get; set; } = string.Empty;
+    public string ProtectedAppPasswordBase64 { get; set; } = string.Empty;
+    public string CachedPrincipalUrl { get; set; } = string.Empty;
+    public string CachedCalendarHomeUrl { get; set; } = string.Empty;
+    public List<string> DisabledCalendarIds { get; set; } = [];
+}
+
+public sealed class IcsSubscriptionConfig
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "ICS Calendar";
+    public string Url { get; set; } = string.Empty;
+    public string ColorHex { get; set; } = "#38BDF8";
+    public bool Enabled { get; set; } = true;
+}
+
+public sealed class CalendarConfig
+{
+    public CalendarViewMode DefaultViewMode { get; set; } = CalendarViewMode.MinimalMonth;
+    public int RefreshMinutes { get; set; } = 15;
+    public int UpcomingDays { get; set; } = 7;
+    public bool WeekStartsOnMonday { get; set; } = true;
+    public bool ShowLunarDate { get; set; } = true;
+    public bool EnableImminentGlow { get; set; } = true;
+    public IcloudCalDavConfig Icloud { get; set; } = new();
+    public List<IcsSubscriptionConfig> Subscriptions { get; set; } = [];
+}
+
 public sealed class GeneralConfig
 {
     public const int CurrentConfigVersion = 3;
@@ -113,9 +152,13 @@ public sealed partial class AppConfig
     public WidgetPlacement MediaWidget { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = false };
     public WidgetPlacement BatteryWidget { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = false };
     public WidgetPlacement WeatherWidget { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = false };
+    public WidgetPlacement SunMoonWidget { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = false };
+    public WidgetPlacement AudioWidget { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = false };
+    public WidgetPlacement CalendarWidget { get; set; } = new() { Enabled = true, ClickThroughWhenLocked = false };
     public MediaConfig Media { get; set; } = new();
     public WeatherConfig Weather { get; set; } = new();
     public BatteryConfig Battery { get; set; } = new();
+    public CalendarConfig Calendar { get; set; } = new();
     public List<CustomApiWidgetConfig> CustomApis { get; set; } = [];
 
     public static AppConfig CreateDefault()
@@ -132,9 +175,13 @@ public sealed partial class AppConfig
         MediaWidget ??= new WidgetPlacement { Enabled = true, ClickThroughWhenLocked = false };
         BatteryWidget ??= new WidgetPlacement { Enabled = true, ClickThroughWhenLocked = true };
         WeatherWidget ??= new WidgetPlacement { Enabled = true, ClickThroughWhenLocked = true };
+        SunMoonWidget ??= new WidgetPlacement { Enabled = true, ClickThroughWhenLocked = false };
+        AudioWidget ??= new WidgetPlacement { Enabled = true, ClickThroughWhenLocked = false };
+        CalendarWidget ??= new WidgetPlacement { Enabled = true, ClickThroughWhenLocked = false };
         Media ??= new MediaConfig();
         Weather ??= new WeatherConfig();
         Battery ??= new BatteryConfig();
+        Calendar ??= new CalendarConfig();
         CustomApis ??= [];
 
         if (General.ConfigVersion < GeneralConfig.CurrentConfigVersion)
@@ -149,6 +196,9 @@ public sealed partial class AppConfig
             MediaWidget.ClickThroughWhenLocked = false;
             BatteryWidget.ClickThroughWhenLocked = false;
             WeatherWidget.ClickThroughWhenLocked = false;
+            SunMoonWidget.ClickThroughWhenLocked = false;
+            AudioWidget.ClickThroughWhenLocked = false;
+            CalendarWidget.ClickThroughWhenLocked = false;
             Weather.AutoDetectLocation = true;
             General.ConfigVersion = GeneralConfig.CurrentConfigVersion;
         }
@@ -175,6 +225,56 @@ public sealed partial class AppConfig
         Battery.LowBatteryThreshold = Math.Clamp(Battery.LowBatteryThreshold, 5, 50);
         Battery.HiddenDeviceIds ??= [];
         Battery.DeviceAliases ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        Calendar.RefreshMinutes = Math.Clamp(Calendar.RefreshMinutes, 5, 120);
+        Calendar.UpcomingDays = Math.Clamp(Calendar.UpcomingDays, 1, 30);
+        Calendar.Icloud ??= new IcloudCalDavConfig();
+        Calendar.Icloud.AppleId = Calendar.Icloud.AppleId?.Trim() ?? string.Empty;
+        Calendar.Icloud.ProtectedAppPasswordBase64 = Calendar.Icloud.ProtectedAppPasswordBase64?.Trim() ?? string.Empty;
+        Calendar.Icloud.CachedPrincipalUrl = Calendar.Icloud.CachedPrincipalUrl?.Trim() ?? string.Empty;
+        Calendar.Icloud.CachedCalendarHomeUrl = Calendar.Icloud.CachedCalendarHomeUrl?.Trim() ?? string.Empty;
+        Calendar.Icloud.DisabledCalendarIds ??= [];
+        var seenDisabledIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var normalizedDisabledIds = new List<string>(Calendar.Icloud.DisabledCalendarIds.Count);
+        foreach (var rawId in Calendar.Icloud.DisabledCalendarIds)
+        {
+            var trimmed = rawId?.Trim();
+            if (!string.IsNullOrWhiteSpace(trimmed) && seenDisabledIds.Add(trimmed))
+            {
+                normalizedDisabledIds.Add(trimmed);
+            }
+        }
+        Calendar.Icloud.DisabledCalendarIds = normalizedDisabledIds;
+
+        Calendar.Subscriptions ??= [];
+        Calendar.Subscriptions.RemoveAll(s => s is null);
+        var seenSubIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var sub in Calendar.Subscriptions)
+        {
+            var trimmedId = sub.Id?.Trim();
+            if (string.IsNullOrWhiteSpace(trimmedId) || !seenSubIds.Add(trimmedId))
+            {
+                string generated;
+                do
+                {
+                    generated = Guid.NewGuid().ToString("N")[..8];
+                }
+                while (!seenSubIds.Add(generated));
+                sub.Id = generated;
+            }
+            else
+            {
+                sub.Id = trimmedId;
+            }
+
+            sub.Name = string.IsNullOrWhiteSpace(sub.Name) ? "ICS Calendar" : sub.Name.Trim();
+            sub.Url = sub.Url?.Trim() ?? string.Empty;
+            sub.ColorHex = sub.ColorHex?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(sub.ColorHex) || !HexColorRegex().IsMatch(sub.ColorHex))
+            {
+                sub.ColorHex = "#38BDF8";
+            }
+        }
 
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var api in CustomApis)

@@ -32,6 +32,8 @@ public sealed class LiquidGlassLensEffect : ShaderEffect
         float4 MarginAndGlowA : register(c3);
         // c4: (ambientB, ambientStrength, isEditMode, unused)
         float4 GlowAndState : register(c4);
+        // c5: (glowCenterX, glowCenterY, glowRadiusScale, glowStrengthScale)
+        float4 GlowLayout : register(c5);
 
         float sdRoundedBox(float2 p, float2 b, float r)
         {
@@ -122,12 +124,14 @@ public sealed class LiquidGlassLensEffect : ShaderEffect
             float effectiveTint = lerp(saturate(OpticalParams.z + 0.14), OpticalParams.z, isLight);
             float3 col = lerp(refracted, tintColor, effectiveTint);
 
-            // Restrained album-art ambient glow inside the lens (clamped so bright covers don't wash out)
-            float3 ambColor = min(float3(MarginAndGlowA.z, MarginAndGlowA.w, GlowAndState.x), float3(0.75, 0.75, 0.75));
-            float ambStrength = GlowAndState.y;
-            float2 ambDelta = (uv - float2(0.22, 0.5)) * float2(1.4, 1.8);
+            // Restrained ambient glow inside the lens (tracks media art or sun/moon celestial position)
+            float3 ambColor = min(float3(MarginAndGlowA.z, MarginAndGlowA.w, GlowAndState.x), float3(0.84, 0.84, 0.84));
+            float ambStrength = GlowAndState.y * saturate(GlowLayout.w);
+            float2 glowCenter = GlowLayout.xy;
+            float glowRadius = max(0.35, GlowLayout.z);
+            float2 ambDelta = (uv - glowCenter) * float2(1.4, 1.8) / glowRadius;
             float ambFalloff = exp(-dot(ambDelta, ambDelta));
-            col = lerp(col, saturate(col + ambColor * 0.22), ambStrength * ambFalloff * 0.28);
+            col = lerp(col, saturate(col + ambColor * 0.24), ambStrength * ambFalloff * 0.34);
 
             // Refined dark-mode Fresnel specular rim + dynamic cursor edge gleam
             float fresnel = pow(1.0 - t, 3.8);
@@ -206,6 +210,10 @@ public sealed class LiquidGlassLensEffect : ShaderEffect
         DependencyProperty.Register(nameof(GlowAndState), typeof(Point4D), typeof(LiquidGlassLensEffect),
             new UIPropertyMetadata(new Point4D(0, 0, 0, 0), PixelShaderConstantCallback(4)));
 
+    public static readonly DependencyProperty GlowLayoutProperty =
+        DependencyProperty.Register(nameof(GlowLayout), typeof(Point4D), typeof(LiquidGlassLensEffect),
+            new UIPropertyMetadata(new Point4D(0.22, 0.50, 1.0, 1.0), PixelShaderConstantCallback(5)));
+
     public LiquidGlassLensEffect()
     {
         PixelShader = CompiledShader.Value;
@@ -215,6 +223,7 @@ public sealed class LiquidGlassLensEffect : ShaderEffect
         UpdateShaderValue(OpticalParamsProperty);
         UpdateShaderValue(MarginAndGlowAProperty);
         UpdateShaderValue(GlowAndStateProperty);
+        UpdateShaderValue(GlowLayoutProperty);
     }
 
     public WpfBrush Input
@@ -251,5 +260,11 @@ public sealed class LiquidGlassLensEffect : ShaderEffect
     {
         get => (Point4D)GetValue(GlowAndStateProperty);
         set => SetValue(GlowAndStateProperty, value);
+    }
+
+    public Point4D GlowLayout
+    {
+        get => (Point4D)GetValue(GlowLayoutProperty);
+        set => SetValue(GlowLayoutProperty, value);
     }
 }

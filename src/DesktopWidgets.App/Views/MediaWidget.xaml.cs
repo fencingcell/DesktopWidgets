@@ -54,10 +54,20 @@ public partial class MediaWidget : WidgetWindowBase
 
         if (!snapshot.HasSession)
         {
+            // Hide before collapsing ActivePanel -> IdlePanel so LastVisibleHeight retains full active card height.
+            if (_hideWhenIdle)
+            {
+                SetAutoHidden(true);
+            }
+
             IdlePanel.Visibility = Visibility.Visible;
             ActivePanel.Visibility = Visibility.Collapsed;
             AmbientGlowOverlay.Background = null;
-            ApplyVisibilityState();
+
+            if (!_hideWhenIdle)
+            {
+                SetAutoHidden(false);
+            }
             return;
         }
 
@@ -207,16 +217,7 @@ public partial class MediaWidget : WidgetWindowBase
 
     private void ApplyVisibilityState()
     {
-        if (_hideWhenIdle && !_snapshot.HasSession)
-        {
-            Opacity = 0;
-            IsHitTestVisible = false;
-        }
-        else
-        {
-            Opacity = 1;
-            IsHitTestVisible = true;
-        }
+        SetAutoHidden(_hideWhenIdle && !_snapshot.HasSession);
     }
 
     private static string FormatSpan(TimeSpan ts)

@@ -37,3 +37,42 @@ public interface ICustomApiClient
 {
     Task<CustomApiSnapshot> FetchAsync(CustomApiWidgetConfig config, CancellationToken ct = default);
 }
+
+public interface IAudioControlProvider : IDisposable
+{
+    event EventHandler<AudioStateSnapshot>? StateChanged;
+    AudioStateSnapshot Current { get; }
+    void Initialize(string systemSoundsLabel);
+    void SetSystemSoundsLabel(string systemSoundsLabel);
+    void RefreshAll(bool includeSessions);
+    void SetMasterVolume(int percent);
+    void SetMasterMute(bool muted);
+    void ToggleMasterMute();
+    void ToggleMicrophoneMute();
+    void SwitchOutputDevice(string deviceId);
+    void SetAppGroupVolume(string groupKey, int percent);
+    void SetAppGroupMute(string groupKey, bool muted);
+    void ToggleAppGroupMute(string groupKey);
+}
+
+public interface ICredentialProtector
+{
+    string Protect(string plaintext);
+    string? Unprotect(string protectedBase64);
+}
+
+public interface ICalendarSyncService
+{
+    Task<CalendarDiscoveryResult> TestAndDiscoverIcloudAsync(
+        string appleId,
+        string appPassword,
+        CancellationToken ct = default);
+
+    Task<CalendarSnapshot> SyncAsync(
+        CalendarConfig config,
+        DateOnly windowStart,
+        DateOnly windowEnd,
+        CalendarSnapshot? previousSnapshot,
+        bool forceRefresh = false,
+        CancellationToken ct = default);
+}

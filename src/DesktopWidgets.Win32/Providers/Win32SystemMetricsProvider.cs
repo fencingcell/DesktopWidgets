@@ -12,21 +12,26 @@ namespace DesktopWidgets.Win32.Providers;
 /// High-precision, zero-jank system metrics provider:
 /// - CPU/RAM/Network sample synchronously in &lt; 0.5 ms using GetSystemTimes, GlobalMemoryStatusEx,
 ///   and cached physical NetworkInterface handles (re-enumerated only every 30s or on network change).
-/// - GPU NVML / PDH sampling runs on an independent background loop so laptop Optimus GPU D3 wake
-///   latency NEVER stalls or drops the steady 1-second CPU/RAM/Network heartbeat.
+/// - GPU (NVML / PDH + D3DKMT WDDM) and Thermal/Power (PDH Thermal Zone, Energy Meter, PowrProf)
+///   run on an independent background loop so driver latency NEVER stalls the 1s heartbeat.
 /// </summary>
 public sealed class Win32SystemMetricsProvider : ISystemMetricsProvider
 {
     private readonly CpuUsageCalculator _cpuCalc = new();
     private readonly NetworkSpeedCalculator _netCalc = new();
     private readonly NvmlInterop _nvml = new();
-    private readonly PdhGpuMonitor? _pdhGpu;
-    private readonly CancellationTokenSource _gpuCts = new();
+    private readonly D3dKmtGpuMonitor _d3dKmt = new();
+    private readonly PdhThermalPowerMonitor _thermalPower = new();
+    private readonly CancellationTokenSource _telemetryCts = new();
     private readonly object _nicGate = new();
 
+    private PdhGpuMonitor? _pdhGpu;
     private NetworkInterface[] _cachedNics = [];
     private DateTimeOffset _lastNicRefreshUtc = DateTimeOffset.MinValue;
     private GpuReading? _latestGpu;
+    private double? _latestCpuTemp;
+    private ResolvedPowerReading _latestPower;
+    private double? _smoothedSystemWatts;
     private volatile bool _isPaused;
     private bool _disposed;
 
@@ -45,8 +50,8 @@ public sealed class Win32SystemMetricsProvider : ISystemMetricsProvider
         SampleCpu();
         SampleNetwork(DateTimeOffset.UtcNow);
 
-        // Start decoupled GPU polling loop so slow NVML calls never jitter the 1s heartbeat.
-        _ = Task.Run(() => RunGpuPollingLoopAsync(_gpuCts.Token));
+        // Start decoupled GPU / thermal / power polling loop so slow driver calls never jitter the 1s heartbeat.
+        _ = Task.Run(() => RunTelemetryPollingLoopAsync(_telemetryCts.Token));
     }
 
     public void SetPaused(bool paused) => _isPaused = paused;
@@ -58,6 +63,7 @@ public sealed class Win32SystemMetricsProvider : ISystemMetricsProvider
         var (memUsedGb, memTotalGb, memPct) = SampleMemory();
         var (dlBps, ulBps) = SampleNetwork(now);
         var gpu = _latestGpu;
+        var power = _latestPower;
 
         return new SystemMetricsSnapshot(
             CpuPercent: cpu,
@@ -71,34 +77,75 @@ public sealed class Win32SystemMetricsProvider : ISystemMetricsProvider
             MemoryPercent: memPct,
             DownloadBytesPerSec: dlBps,
             UploadBytesPerSec: ulBps,
-            CapturedAtUtc: now);
+            CapturedAtUtc: now,
+            CpuTemperatureCelsius: _latestCpuTemp,
+            SystemPowerWatts: power.SystemPowerWatts,
+            PackagePowerWatts: power.PackagePowerWatts,
+            GpuPowerWatts: power.GpuPowerWatts,
+            IsEstimatedSystemPower: power.IsEstimated,
+            IsOnBattery: power.IsOnBattery);
     }
 
-    private async Task RunGpuPollingLoopAsync(CancellationToken ct)
+    private async Task RunTelemetryPollingLoopAsync(CancellationToken ct)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(1250));
         try
         {
-            // Initial GPU sample immediately at startup.
-            PollGpuOnce();
+            PollTelemetryOnce();
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
                 if (_isPaused) continue;
-                PollGpuOnce();
+                PollTelemetryOnce();
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            AppLogger.Warn($"GPU background loop ended: {ex.Message}");
+            AppLogger.Warn($"Telemetry background loop ended: {ex.Message}");
         }
     }
 
-    private void PollGpuOnce()
+    private void PollTelemetryOnce()
     {
+        double? nvmlPowerWatts = null;
+
         try
         {
-            var reading = _nvml.IsAvailable ? _nvml.Sample() : _pdhGpu?.Sample();
+            GpuReading? reading = null;
+            if (_nvml.IsAvailable)
+            {
+                reading = _nvml.Sample();
+                nvmlPowerWatts = reading?.PowerWatts;
+            }
+
+            if (reading is null)
+            {
+                _pdhGpu ??= new PdhGpuMonitor();
+                var pdh = _pdhGpu.Sample();
+                var d3d = _d3dKmt.Sample();
+
+                if (pdh is not null || d3d is not null)
+                {
+                    var name = !string.IsNullOrWhiteSpace(d3d?.Name)
+                        ? d3d.Value.Name
+                        : (pdh?.Name ?? "GPU");
+                    reading = new GpuReading(
+                        UtilizationPercent: pdh?.UtilizationPercent,
+                        TemperatureCelsius: d3d?.TemperatureCelsius ?? pdh?.TemperatureCelsius,
+                        MemoryUsedGb: pdh?.MemoryUsedGb,
+                        MemoryTotalGb: pdh?.MemoryTotalGb,
+                        Name: name);
+                }
+            }
+            else if (!reading.Value.TemperatureCelsius.HasValue)
+            {
+                var d3d = _d3dKmt.Sample();
+                if (d3d?.TemperatureCelsius is double fallbackTemp)
+                {
+                    reading = reading.Value with { TemperatureCelsius = fallbackTemp };
+                }
+            }
+
             if (reading is not null)
             {
                 _latestGpu = reading;
@@ -107,6 +154,36 @@ public sealed class Win32SystemMetricsProvider : ISystemMetricsProvider
         catch
         {
             // Preserve last valid GPU reading if driver transiently fails.
+        }
+
+        try
+        {
+            var tp = _thermalPower.Sample(nvmlPowerWatts);
+            if (tp.CpuTemperatureCelsius.HasValue)
+            {
+                _latestCpuTemp = tp.CpuTemperatureCelsius;
+            }
+
+            var resolved = SystemPowerResolver.ResolvePower(tp.PowerInputs);
+            if (resolved.SystemPowerWatts.HasValue)
+            {
+                // Light EMA smoothing removes 1-sample PD/battery cadence beats without sluggishness.
+                var raw = resolved.SystemPowerWatts.Value;
+                _smoothedSystemWatts = _smoothedSystemWatts.HasValue
+                    ? (_smoothedSystemWatts.Value * 0.45) + (raw * 0.55)
+                    : raw;
+                resolved = resolved with { SystemPowerWatts = Math.Round(_smoothedSystemWatts.Value, 1) };
+            }
+            else
+            {
+                _smoothedSystemWatts = null;
+            }
+
+            _latestPower = resolved;
+        }
+        catch
+        {
+            // Preserve last valid thermal/power reading on transient error.
         }
     }
 
@@ -213,9 +290,10 @@ public sealed class Win32SystemMetricsProvider : ISystemMetricsProvider
 
         NetworkChange.NetworkAddressChanged -= OnNetworkTopologyChanged;
         NetworkChange.NetworkAvailabilityChanged -= OnNetworkTopologyChanged;
-        _gpuCts.Cancel();
-        _gpuCts.Dispose();
+        _telemetryCts.Cancel();
+        _telemetryCts.Dispose();
         _nvml.Dispose();
         _pdhGpu?.Dispose();
+        _thermalPower.Dispose();
     }
 }

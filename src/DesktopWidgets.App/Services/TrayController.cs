@@ -14,8 +14,11 @@ public sealed class TrayController : IDisposable
     private readonly ToolStripMenuItem _widgetsMenu;
     private readonly ToolStripMenuItem _sysItem;
     private readonly ToolStripMenuItem _mediaItem;
+    private readonly ToolStripMenuItem _audioItem;
     private readonly ToolStripMenuItem _batteryItem;
     private readonly ToolStripMenuItem _weatherItem;
+    private readonly ToolStripMenuItem _sunMoonItem;
+    private readonly ToolStripMenuItem _calendarItem;
     private readonly ToolStripMenuItem _refreshItem;
     private readonly ToolStripMenuItem _resetLayoutItem;
     private readonly ToolStripMenuItem _settingsItem;
@@ -41,9 +44,12 @@ public sealed class TrayController : IDisposable
         _widgetsMenu = new ToolStripMenuItem("Widgets");
         _sysItem = CreateToggleItem("System Monitor", "system");
         _mediaItem = CreateToggleItem("Media Controls", "media");
+        _audioItem = CreateToggleItem("Audio Control Center", "audio");
         _batteryItem = CreateToggleItem("Wireless Battery", "battery");
         _weatherItem = CreateToggleItem("Weather", "weather");
-        _widgetsMenu.DropDownItems.AddRange([_sysItem, _mediaItem, _batteryItem, _weatherItem]);
+        _sunMoonItem = CreateToggleItem("Sun & Moon Arc", "sunmoon");
+        _calendarItem = CreateToggleItem("Calendar", "calendar");
+        _widgetsMenu.DropDownItems.AddRange([_sysItem, _mediaItem, _audioItem, _batteryItem, _weatherItem, _sunMoonItem, _calendarItem]);
 
         _refreshItem = new ToolStripMenuItem("Refresh All");
         _refreshItem.Click += (_, _) => RefreshAllRequested?.Invoke();
@@ -102,8 +108,11 @@ public sealed class TrayController : IDisposable
             _widgetsMenu.Text = s.TrayWidgetsSubmenu;
             _sysItem.Text = s.TraySysMonitor;
             _mediaItem.Text = s.TrayMedia;
+            _audioItem.Text = s.TrayAudio;
             _batteryItem.Text = s.TrayBattery;
             _weatherItem.Text = s.TrayWeather;
+            _sunMoonItem.Text = s.TraySunMoon;
+            _calendarItem.Text = s.TrayCalendar;
             _refreshItem.Text = s.TrayRefreshAll;
             _resetLayoutItem.Text = s.TrayResetLayout;
             _settingsItem.Text = s.TrayOpenSettings;
@@ -111,8 +120,11 @@ public sealed class TrayController : IDisposable
 
             _sysItem.Checked = config.SystemMonitor.Enabled;
             _mediaItem.Checked = config.MediaWidget.Enabled;
+            _audioItem.Checked = config.AudioWidget.Enabled;
             _batteryItem.Checked = config.BatteryWidget.Enabled;
             _weatherItem.Checked = config.WeatherWidget.Enabled;
+            _sunMoonItem.Checked = config.SunMoonWidget.Enabled;
+            _calendarItem.Checked = config.CalendarWidget.Enabled;
         }
         finally
         {

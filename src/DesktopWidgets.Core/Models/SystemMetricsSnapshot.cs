@@ -12,4 +12,10 @@ public sealed record SystemMetricsSnapshot(
     double MemoryPercent,
     double DownloadBytesPerSec,
     double UploadBytesPerSec,
-    DateTimeOffset CapturedAtUtc);
+    DateTimeOffset CapturedAtUtc,
+    double? CpuTemperatureCelsius = null,
+    double? SystemPowerWatts = null,
+    double? PackagePowerWatts = null,
+    double? GpuPowerWatts = null,
+    bool IsEstimatedSystemPower = false,
+    bool IsOnBattery = false);

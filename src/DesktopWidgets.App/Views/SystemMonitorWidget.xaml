@@ -6,7 +6,7 @@
     <Border x:Name="CardRootBorder" Style="{StaticResource CardRootBorderStyle}">
         <Grid>
             <Border CornerRadius="{DynamicResource CardInnerCornerRadius}" Background="{StaticResource LiquidLensSheenBrush}" IsHitTestVisible="False" />
-            <Border VerticalAlignment="Top" Height="1" Margin="16,0" Background="{DynamicResource TopCausticBrush}" IsHitTestVisible="False" />
+            <Border VerticalAlignment="Top" Height="1" Margin="16,0" Background="{StaticResource TopCausticBrush}" IsHitTestVisible="False" />
 
             <StackPanel Margin="14,12">
                 <!-- Header -->
@@ -33,7 +33,7 @@
                                Text="打开任务管理器 ↗" />
                 </Grid>
 
-                <!-- CPU & GPU frosted mini-capsules -->
+                <!-- CPU & GPU symmetric frosted mini-capsules with live thermal badges -->
                 <Grid Margin="0,0,0,9">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -44,7 +44,27 @@
                     <!-- CPU Capsule -->
                     <Border Grid.Column="0" Style="{StaticResource InnerGlassPillStyle}" Padding="10,8">
                         <StackPanel>
-                            <TextBlock Text="CPU" Style="{StaticResource WidgetTitleStyle}" FontSize="10" Margin="0,0,0,2" />
+                            <Grid Margin="0,0,0,2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="CPU" Style="{StaticResource WidgetTitleStyle}" FontSize="10" VerticalAlignment="Center" />
+                                <Border x:Name="CpuTempPill"
+                                        Grid.Column="1"
+                                        HorizontalAlignment="Right"
+                                        CornerRadius="6"
+                                        Background="#247DD3FC"
+                                        Padding="5,1"
+                                        Visibility="Collapsed">
+                                    <TextBlock x:Name="CpuTempText"
+                                               FontSize="9.5"
+                                               FontWeight="SemiBold"
+                                               Style="{StaticResource TabularBodyTextStyle}"
+                                               Foreground="#9BE2FF"
+                                               Text="48°" />
+                                </Border>
+                            </Grid>
                             <TextBlock x:Name="CpuPercentText"
                                        Text="0%"
                                        FontSize="22"
@@ -67,15 +87,15 @@
                                         Grid.Column="1"
                                         HorizontalAlignment="Right"
                                         CornerRadius="6"
-                                        Background="#28FBBF24"
+                                        Background="#247DD3FC"
                                         Padding="5,1"
                                         Visibility="Collapsed">
                                     <TextBlock x:Name="GpuTempText"
                                                FontSize="9.5"
                                                FontWeight="SemiBold"
                                                Style="{StaticResource TabularBodyTextStyle}"
-                                               Foreground="{DynamicResource WarningBrush}"
-                                               Text="45°" />
+                                               Foreground="#9BE2FF"
+                                               Text="37°" />
                                 </Border>
                             </Grid>
                             <TextBlock x:Name="GpuPercentText"
@@ -105,6 +125,60 @@
                     </Grid>
                     <ProgressBar x:Name="MemoryBar" Style="{StaticResource ThinProgressBarStyle}" Value="0" />
                 </StackPanel>
+
+                <!-- Total System Power glass pill (auto-hides if machine exposes no power telemetry) -->
+                <Border x:Name="SystemPowerPill"
+                        Style="{StaticResource InnerGlassPillStyle}"
+                        Padding="10,5.5"
+                        Margin="0,0,0,7"
+                        Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path x:Name="PowerBoltIcon"
+                                  Width="9"
+                                  Height="12"
+                                  Stretch="Uniform"
+                                  Margin="0,0,6,0"
+                                  VerticalAlignment="Center"
+                                  Fill="#FBBF24"
+                                  Data="M6.8,0 L0.6,6.8 L4.6,6.8 L3.2,12 L9.4,5.2 L5.4,5.2 Z" />
+                            <TextBlock x:Name="PowerLabelText"
+                                       Text="整机功耗"
+                                       FontSize="11"
+                                       Style="{StaticResource WidgetTitleStyle}"
+                                       VerticalAlignment="Center" />
+                            <Border x:Name="PowerBatteryBadge"
+                                    Margin="6,0,0,0"
+                                    CornerRadius="5"
+                                    Background="#224ADE80"
+                                    Padding="4.5,0.5"
+                                    VerticalAlignment="Center"
+                                    Visibility="Collapsed">
+                                <TextBlock x:Name="PowerBatteryBadgeText"
+                                           Text="电池"
+                                           FontSize="9"
+                                           FontWeight="SemiBold"
+                                           Style="{StaticResource TabularBodyTextStyle}"
+                                           Foreground="#86EFAC" />
+                            </Border>
+                        </StackPanel>
+
+                        <TextBlock x:Name="SystemPowerText"
+                                   Grid.Column="2"
+                                   Text="0.0 W"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Style="{StaticResource TabularBodyTextStyle}"
+                                   Foreground="{DynamicResource PrimaryTextBrush}" />
+                    </Grid>
+                </Border>
 
                 <!-- Network glass pill strip -->
                 <Border Style="{StaticResource InnerGlassPillStyle}" Padding="10,6">

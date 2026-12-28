@@ -36,16 +36,26 @@ public abstract class WidgetWindowBase : Window
 
     private bool _isDragging;
     private bool _isPointerDownForClick;
+    private bool _isAutoHidden;
     private System.Windows.Point _dragStartScreenDip;
     private double _dragStartLeft;
     private double _dragStartTop;
     private double _lastReportedHeight;
+    private double _lastVisibleHeight;
+    private double? _activeTopAnimTarget;
+    private int _topAnimGeneration;
 
     // GPU HLSL Liquid Glass Refraction Lens + Damped Spring Physics
     private System.Windows.Shapes.Rectangle? _lensBackdropRect;
     private ImageBrush? _lensBackdropBrush;
     private LiquidGlassLensEffect? _lensEffect;
     private RgbColor? _ambientGlowColor;
+    private double _marginNormX = 0.08;
+    private double _marginNormY = 0.12;
+    private double _ambientGlowCenterX = 0.22;
+    private double _ambientGlowCenterY = 0.50;
+    private double _ambientGlowRadiusScale = 1.0;
+    private double _ambientGlowStrengthScale = 1.0;
 
     // Fallback specular light overlays (used in SoftBlur / HeavyAcrylic modes or if shader unavailable)
     private Border? _hoverSurfaceLight;
@@ -66,12 +76,28 @@ public abstract class WidgetWindowBase : Window
     private bool _springLoopActive;
     private long _lastSpringTick;
 
+    public static readonly DependencyProperty IsInteractiveControlProperty =
+        DependencyProperty.RegisterAttached(
+            "IsInteractiveControl",
+            typeof(bool),
+            typeof(WidgetWindowBase),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.Inherits));
+
+    public static void SetIsInteractiveControl(DependencyObject element, bool value)
+        => element.SetValue(IsInteractiveControlProperty, value);
+
+    public static bool GetIsInteractiveControl(DependencyObject element)
+        => (bool)element.GetValue(IsInteractiveControlProperty);
+
     public string WidgetId { get; }
     public bool IsUserDragging => _isDragging;
-    public bool IsInteractiveActive => _isDragging || _springLoopActive || IsMouseOver;
+    public bool IsAutoHidden => _isAutoHidden;
+    public double LastVisibleHeight => _lastVisibleHeight;
+    public bool IsInteractiveActive => !_isAutoHidden && (_isDragging || _springLoopActive || IsMouseOver);
 
     public event Action<string, double, double>? PositionCommitted;
     public event Action<string, double>? CardHeightChanged;
+    public event Action<string, bool>? AutoHiddenChanged;
     public event Action? DeviceHardwareChanged;
 
     protected virtual Border? CardBorderElement => FindName("CardRootBorder") as Border;
@@ -128,15 +154,24 @@ public abstract class WidgetWindowBase : Window
         _siblingProvider = siblingProvider;
 
         _backdropService.BackdropUpdated += OnBackdropSourceUpdated;
-        if (_hwnd != IntPtr.Zero)
+        if (_hwnd != IntPtr.Zero && !_isAutoHidden)
         {
             _pinGuard.Register(_hwnd);
         }
     }
 
-    public void SetLensAmbientGlow(RgbColor? color)
+    public void SetLensAmbientGlow(
+        RgbColor? color,
+        double centerX = 0.22,
+        double centerY = 0.50,
+        double radiusScale = 1.0,
+        double strengthScale = 1.0)
     {
         _ambientGlowColor = color;
+        _ambientGlowCenterX = Math.Clamp(centerX, 0.0, 1.0);
+        _ambientGlowCenterY = Math.Clamp(centerY, 0.0, 1.0);
+        _ambientGlowRadiusScale = Math.Clamp(radiusScale, 0.35, 2.5);
+        _ambientGlowStrengthScale = Math.Clamp(strengthScale, 0.0, 1.5);
         SyncShaderUniforms();
     }
 
@@ -159,7 +194,7 @@ public abstract class WidgetWindowBase : Window
 
         if (_hwnd != IntPtr.Zero)
         {
-            var clickThrough = general.LayoutLocked && placement.ClickThroughWhenLocked;
+            var clickThrough = _isAutoHidden || (_general.LayoutLocked && placement.ClickThroughWhenLocked);
             DesktopWindowHost.ApplyCornerAndThemeAttributes(_hwnd, general.Theme != WidgetTheme.LightFrost, general.BackdropMode);
             DesktopWindowHost.SetClickThrough(_hwnd, clickThrough);
             ApplyCurrentBackdrop(isDragging: false);
@@ -167,17 +202,117 @@ public abstract class WidgetWindowBase : Window
         }
     }
 
+    public void SetAutoHidden(bool hidden)
+    {
+        if (_isAutoHidden == hidden)
+        {
+            if (!hidden && IsLoaded && Visibility != Visibility.Visible)
+            {
+                RevealFromAutoHide();
+            }
+            return;
+        }
+
+        if (hidden)
+        {
+            if (ActualHeight > 20)
+            {
+                _lastVisibleHeight = ActualHeight;
+            }
+
+            _isAutoHidden = true;
+            BeginAnimation(OpacityProperty, null);
+            Opacity = 0;
+            IsHitTestVisible = false;
+
+            if (_hwnd != IntPtr.Zero)
+            {
+                _pinGuard?.Unregister(_hwnd);
+                DesktopWindowHost.SetClickThrough(_hwnd, true);
+            }
+
+            if (IsVisible)
+            {
+                Visibility = Visibility.Hidden;
+            }
+
+            AutoHiddenChanged?.Invoke(WidgetId, true);
+        }
+        else
+        {
+            _isAutoHidden = false;
+            RevealFromAutoHide();
+            AutoHiddenChanged?.Invoke(WidgetId, false);
+        }
+    }
+
+    private void RevealFromAutoHide()
+    {
+        IsHitTestVisible = true;
+        if (!IsVisible)
+        {
+            Opacity = 0;
+            Show();
+        }
+        else
+        {
+            Visibility = Visibility.Visible;
+        }
+
+        if (_hwnd != IntPtr.Zero)
+        {
+            var clickThrough = _general.LayoutLocked && _placement.ClickThroughWhenLocked;
+            DesktopWindowHost.ApplyCornerAndThemeAttributes(_hwnd, _general.Theme != WidgetTheme.LightFrost, _general.BackdropMode);
+            DesktopWindowHost.SetClickThrough(_hwnd, clickThrough);
+            ApplyCurrentBackdrop(isDragging: false);
+            DesktopWindowHost.SendToBottom(_hwnd);
+            _pinGuard?.Register(_hwnd);
+        }
+
+        UpdateLensVisualMode();
+        UpdateLensBackdropViewbox();
+
+        var fromOpacity = Opacity;
+        Opacity = 1.0;
+        var fade = new DoubleAnimation(fromOpacity, 1.0, TimeSpan.FromMilliseconds(180))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        fade.Completed += (_, _) =>
+        {
+            if (!_isAutoHidden)
+            {
+                Opacity = 1.0;
+            }
+        };
+        BeginAnimation(OpacityProperty, fade);
+    }
+
     public WidgetRect GetCurrentRect()
     {
-        var height = ActualHeight > 1 ? ActualHeight : (Height > 1 ? Height : 120);
+        var height = ActualHeight > 1 ? ActualHeight : (_lastVisibleHeight > 1 ? _lastVisibleHeight : (Height > 1 ? Height : 120));
         return new WidgetRect(WidgetId, Left, Top, Width, height);
+    }
+
+    public WidgetRect GetLayoutRect(double fallbackHeight = 120)
+    {
+        var effectiveTop = _activeTopAnimTarget ?? Top;
+        var height = !_isAutoHidden && ActualHeight > 1
+            ? ActualHeight
+            : (_lastVisibleHeight > 1
+                ? _lastVisibleHeight
+                : (ActualHeight > 1 ? ActualHeight : (Height > 1 ? Height : fallbackHeight)));
+        return new WidgetRect(WidgetId, Left, effectiveTop, Width, height);
     }
 
     public void MoveClamped(double left, double top)
     {
         var (screens, primary) = GetScreenWorkAreasDip();
-        var height = ActualHeight > 1 ? ActualHeight : 140;
+        var height = ActualHeight > 1 ? ActualHeight : (_lastVisibleHeight > 1 ? _lastVisibleHeight : 140);
         var (clampedL, clampedT) = WindowBoundsClamper.Clamp(left, top, Width, height, screens, primary);
+        _topAnimGeneration++;
+        _activeTopAnimTarget = null;
         BeginAnimation(TopProperty, null);
         Left = clampedL;
         Top = clampedT;
@@ -185,20 +320,35 @@ public abstract class WidgetWindowBase : Window
     }
 
     /// <summary>
-    /// Smoothly glides this card vertically out of the way (or back to rest) with a liquid ease
-    /// when a card above it dynamically grows or shrinks.
+    /// Smoothly glides this card vertically out of the way (or back to rest / collapsed gap)
+    /// with a liquid ease when a card above it dynamically grows, shrinks, or auto-hides.
     /// </summary>
     public void AnimateTopTo(double targetTop)
     {
-        if (Math.Abs(Top - targetTop) < 0.5) return;
-
-        var anim = new DoubleAnimation(Top, targetTop, TimeSpan.FromMilliseconds(240))
+        if (_activeTopAnimTarget.HasValue && Math.Abs(_activeTopAnimTarget.Value - targetTop) < 0.5)
         {
-            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.22 },
+            return;
+        }
+        if (!_activeTopAnimTarget.HasValue && Math.Abs(Top - targetTop) < 0.5)
+        {
+            return;
+        }
+
+        var fromTop = Top;
+        var gen = ++_topAnimGeneration;
+        _activeTopAnimTarget = targetTop;
+
+        // Set local base value to targetTop first so FillBehavior.Stop never snaps back to an older value.
+        Top = targetTop;
+        var anim = new DoubleAnimation(fromTop, targetTop, TimeSpan.FromMilliseconds(240))
+        {
+            EasingFunction = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.18 },
             FillBehavior = FillBehavior.Stop
         };
         anim.Completed += (_, _) =>
         {
+            if (_topAnimGeneration != gen) return;
+            _activeTopAnimTarget = null;
             Top = targetTop;
             UpdateLensBackdropViewbox();
         };
@@ -211,10 +361,13 @@ public abstract class WidgetWindowBase : Window
         _hwndSource = HwndSource.FromHwnd(_hwnd);
         _hwndSource?.AddHook(WndProcHook);
 
-        var clickThrough = _general.LayoutLocked && _placement.ClickThroughWhenLocked;
+        var clickThrough = _isAutoHidden || (_general.LayoutLocked && _placement.ClickThroughWhenLocked);
         DesktopWindowHost.ApplyDesktopStyle(_hwnd, clickThrough, _general.Theme != WidgetTheme.LightFrost, _general.BackdropMode);
         ApplyCurrentBackdrop(isDragging: false);
-        _pinGuard?.Register(_hwnd);
+        if (!_isAutoHidden)
+        {
+            _pinGuard?.Register(_hwnd);
+        }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -225,6 +378,11 @@ public abstract class WidgetWindowBase : Window
         UpdateLensBackdropViewbox();
 
         _lastReportedHeight = ActualHeight;
+        if (!_isAutoHidden && ActualHeight > 20)
+        {
+            _lastVisibleHeight = ActualHeight;
+            CardHeightChanged?.Invoke(WidgetId, ActualHeight);
+        }
         if (_hwnd != IntPtr.Zero)
         {
             DesktopWindowHost.SendToBottom(_hwnd);
@@ -235,6 +393,13 @@ public abstract class WidgetWindowBase : Window
     {
         SyncShaderUniforms();
         UpdateLensBackdropViewbox();
+
+        if (_isAutoHidden) return;
+
+        if (e.NewSize.Height > 20)
+        {
+            _lastVisibleHeight = e.NewSize.Height;
+        }
 
         if (IsLoaded && Math.Abs(e.NewSize.Height - _lastReportedHeight) >= 2.0)
         {
@@ -398,15 +563,8 @@ public abstract class WidgetWindowBase : Window
 
         _lensBackdropBrush.Viewbox = new Rect(vx, vy, vw, vh);
 
-        var marginNormX = Math.Clamp(pad / (cardW + 2.0 * pad), 0.02, 0.25);
-        var marginNormY = Math.Clamp(pad / (cardH + 2.0 * pad), 0.02, 0.25);
-
-        if (_lensEffect is not null)
-        {
-            var r = _ambientGlowColor?.R / 255.0 ?? 0.0;
-            var g = _ambientGlowColor?.G / 255.0 ?? 0.0;
-            _lensEffect.MarginAndGlowA = new Point4D(marginNormX, marginNormY, r, g);
-        }
+        _marginNormX = Math.Clamp(pad / (cardW + 2.0 * pad), 0.02, 0.25);
+        _marginNormY = Math.Clamp(pad / (cardH + 2.0 * pad), 0.02, 0.25);
 
         SyncShaderUniforms();
     }
@@ -433,10 +591,19 @@ public abstract class WidgetWindowBase : Window
         // Refraction scale (Snell rim bend in px) + RGB chromatic aberration intensity
         _lensEffect.OpticalParams = new Point4D(18.0, 0.24, tintOpacity, isLight);
 
+        var r = _ambientGlowColor?.R / 255.0 ?? 0.0;
+        var g = _ambientGlowColor?.G / 255.0 ?? 0.0;
         var b = _ambientGlowColor?.B / 255.0 ?? 0.0;
         var ambStrength = _ambientGlowColor.HasValue ? 1.0 : 0.0;
         var isEdit = _general.LayoutLocked ? 0.0 : 1.0;
+
+        _lensEffect.MarginAndGlowA = new Point4D(_marginNormX, _marginNormY, r, g);
         _lensEffect.GlowAndState = new Point4D(b, ambStrength, isEdit, 0.0);
+        _lensEffect.GlowLayout = new Point4D(
+            _ambientGlowCenterX,
+            _ambientGlowCenterY,
+            _ambientGlowRadiusScale,
+            _ambientGlowStrengthScale);
     }
 
     private void EnsureSpringLoopRunning()
@@ -564,7 +731,7 @@ public abstract class WidgetWindowBase : Window
 
     private void OnCardMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is DependencyObject dep && FindParentButton(dep) is not null)
+        if (e.OriginalSource is DependencyObject dep && IsInsideInteractiveControl(dep))
         {
             return;
         }
@@ -621,6 +788,8 @@ public abstract class WidgetWindowBase : Window
 
         var (screens, primary) = GetScreenWorkAreasDip();
         var (clampedL, clampedT) = WindowBoundsClamper.Clamp(snapped.Left, snapped.Top, Width, height, screens, primary);
+        _topAnimGeneration++;
+        _activeTopAnimTarget = null;
         BeginAnimation(TopProperty, null);
         Left = clampedL;
         Top = clampedT;
@@ -669,7 +838,7 @@ public abstract class WidgetWindowBase : Window
 
     private void OnCardMouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is DependencyObject dep && FindParentButton(dep) is not null)
+        if (e.OriginalSource is DependencyObject dep && IsInsideInteractiveControl(dep))
         {
             return;
         }
@@ -751,13 +920,23 @@ public abstract class WidgetWindowBase : Window
         return (list, primary);
     }
 
-    private static System.Windows.Controls.Button? FindParentButton(DependencyObject? current)
+    private static bool IsInsideInteractiveControl(DependencyObject? current)
     {
         while (current is not null)
         {
-            if (current is System.Windows.Controls.Button btn) return btn;
+            if (current is System.Windows.Controls.Primitives.ButtonBase or
+                System.Windows.Controls.Slider or
+                System.Windows.Controls.Primitives.Thumb or
+                System.Windows.Controls.Primitives.ScrollBar)
+            {
+                return true;
+            }
+            if (GetIsInteractiveControl(current))
+            {
+                return true;
+            }
             current = VisualTreeHelper.GetParent(current);
         }
-        return null;
+        return false;
     }
 }

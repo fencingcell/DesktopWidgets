@@ -245,6 +245,45 @@
             </Setter>
         </Style>
 
+        <!-- Dark Rounded PasswordBox (matches TextBox) -->
+        <Style TargetType="PasswordBox">
+            <Setter Property="Background" Value="{StaticResource InputBg}" />
+            <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
+            <Setter Property="CaretBrush" Value="#7DD3FC" />
+            <Setter Property="SelectionBrush" Value="#2B5B8C" />
+            <Setter Property="BorderBrush" Value="{StaticResource InputBorder}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="PasswordBox">
+                        <Border x:Name="Bd"
+                                CornerRadius="7"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}">
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          Margin="0"
+                                          VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#3A4C6B" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#5BB8FF" />
+                                <Setter TargetName="Bd" Property="Background" Value="#192234" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.48" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Modern Fluent ToggleSwitch (replaces raw CheckBox everywhere) -->
         <Style x:Key="ToggleSwitchStyle" TargetType="CheckBox">
             <Setter Property="Foreground" Value="{StaticResource TextPrimary}" />
@@ -733,6 +772,20 @@
                         </StackPanel>
                     </RadioButton>
 
+                    <RadioButton x:Name="NavCalendarRadio"
+                                 GroupName="SettingsNav"
+                                 Style="{StaticResource NavItemRadioStyle}"
+                                 Checked="OnNavChecked">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE787;"
+                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       FontSize="14.5"
+                                       VerticalAlignment="Center"
+                                       Margin="0,0,10,0" />
+                            <TextBlock x:Name="NavCalendarLabel" Text="日历同步" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+
                     <RadioButton x:Name="NavWirelessRadio"
                                  GroupName="SettingsNav"
                                  Style="{StaticResource NavItemRadioStyle}"
@@ -1154,6 +1207,265 @@
                 </StackPanel>
             </ScrollViewer>
 
+            <!-- PAGE 2B: CALENDAR SYNC -->
+            <ScrollViewer x:Name="CalendarPage"
+                          Grid.Row="0"
+                          Visibility="Collapsed"
+                          VerticalScrollBarVisibility="Auto"
+                          Padding="24,20,24,10">
+                <StackPanel>
+                    <TextBlock x:Name="PageCalendarTitleText"
+                               Text="日历同步与显示"
+                               FontSize="19"
+                               FontWeight="SemiBold"
+                               Foreground="#F6F9FE"
+                               Margin="2,0,0,14" />
+
+                    <!-- Card 1: iCloud CalDAV -->
+                    <Border Style="{StaticResource SettingCardStyle}">
+                        <StackPanel>
+                            <TextBlock x:Name="SecIcloudCalDavText" Text="iCloud CalDAV 同步（只读）" FontSize="14" FontWeight="SemiBold" Foreground="#F3F7FD" />
+                            <TextBlock x:Name="SecIcloudCalDavDescText" Text="使用 Apple ID 与 App 专用密码安全拉取 iCloud 日历；密码经 Windows DPAPI 加密保存" FontSize="11.5" Foreground="{StaticResource TextSecondary}" Margin="0,3,0,14" TextWrapping="Wrap" />
+
+                            <CheckBox x:Name="IcloudEnabledCheck"
+                                      Style="{StaticResource ToggleSwitchStyle}"
+                                      Content="启用 iCloud CalDAV 同步"
+                                      Margin="0,0,0,12" />
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="120" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LblAppleIdText" Grid.Column="0" Text="Apple ID 邮箱" VerticalAlignment="Center" Foreground="#D4DFEE" />
+                                <TextBox x:Name="IcloudAppleIdBox" Grid.Column="1" />
+                            </Grid>
+
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="120" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LblAppPasswordText" Grid.Column="0" Text="App 专用密码" VerticalAlignment="Center" Foreground="#D4DFEE" />
+                                <PasswordBox x:Name="IcloudPasswordBox" Grid.Column="1" Margin="0,0,8,0" />
+                                <Button x:Name="OpenAppleIdButton" Grid.Column="2" Content="获取密码 ↗" Click="OnOpenAppleIdClick" />
+                            </Grid>
+
+                            <StackPanel Margin="120,2,0,10">
+                                <TextBlock x:Name="IcloudPasswordSavedHintText"
+                                           Text="已加密保存（留空保持不变）"
+                                           FontSize="11"
+                                           Foreground="#4ADE80"
+                                           Visibility="Collapsed"
+                                           Margin="0,0,0,2" />
+                                <TextBlock x:Name="LblAppPasswordGuideText"
+                                           Text="请前往 account.apple.com 生成 App 专用密码（勿使用主密码）"
+                                           FontSize="11"
+                                           Foreground="{StaticResource TextMuted}"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="TestIcloudButton"
+                                        Grid.Column="0"
+                                        Content="测试并发现日历"
+                                        Style="{StaticResource PrimaryActionButton}"
+                                        Padding="14,6"
+                                        Click="OnTestIcloudClick"
+                                        Margin="0,0,12,0"
+                                        VerticalAlignment="Center" />
+                                <TextBlock x:Name="IcloudTestStatusText"
+                                           Grid.Column="1"
+                                           VerticalAlignment="Center"
+                                           FontSize="11.5"
+                                           Foreground="#7DD3FC"
+                                           TextWrapping="Wrap" />
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}" Margin="0,8,0,10" />
+
+                            <TextBlock x:Name="LblDiscoveredCalendarsText"
+                                       Text="已发现的日历"
+                                       FontSize="12"
+                                       FontWeight="SemiBold"
+                                       Foreground="#D4DFEE"
+                                       Margin="0,0,0,6" />
+                            <Border CornerRadius="8"
+                                    Background="#101624"
+                                    BorderBrush="#243047"
+                                    BorderThickness="1"
+                                    Padding="12,10">
+                                <StackPanel>
+                                    <TextBlock x:Name="NoCalendarsHintText"
+                                               Text="点击“测试并发现日历”以加载 iCloud 日历列表"
+                                               FontSize="11.5"
+                                               Foreground="{StaticResource TextMuted}"
+                                               TextWrapping="Wrap" />
+                                    <StackPanel x:Name="DiscoveredCalendarsPanel" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Card 2: ICS Subscriptions -->
+                    <Border Style="{StaticResource SettingCardStyle}">
+                        <StackPanel>
+                            <TextBlock x:Name="SecIcsSubscriptionsText" Text="ICS / webcal 日历订阅" FontSize="14" FontWeight="SemiBold" Foreground="#F3F7FD" />
+                            <TextBlock x:Name="SecIcsSubscriptionsDescText" Text="支持公开或私密只读 .ics / webcal:// 链接（节假日、课程表、Google 日历）" FontSize="11.5" Foreground="{StaticResource TextSecondary}" Margin="0,3,0,14" TextWrapping="Wrap" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="178" />
+                                    <ColumnDefinition Width="14" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <!-- List column -->
+                                <StackPanel Grid.Column="0">
+                                    <Border CornerRadius="8" Background="#101624" BorderBrush="#243047" BorderThickness="1" Padding="2">
+                                        <ListBox x:Name="IcsSubListBox"
+                                                 Height="160"
+                                                 Background="Transparent"
+                                                 BorderThickness="0"
+                                                 DisplayMemberPath="Name"
+                                                 SelectionChanged="OnIcsSubSelected" />
+                                    </Border>
+                                    <Grid Margin="0,8,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="6" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <Button x:Name="AddIcsButton" Grid.Column="0" Content="+ 添加订阅" Click="OnAddIcsClick" Padding="8,6" />
+                                        <Button x:Name="RemoveIcsButton" Grid.Column="2" Content="移除" Click="OnRemoveIcsClick" Padding="10,6" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <!-- Editor column -->
+                                <StackPanel x:Name="IcsEditorPanel" Grid.Column="2" IsEnabled="False">
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="72" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LblIcsNameText" Grid.Column="0" Text="名称" VerticalAlignment="Center" Foreground="#D4DFEE" />
+                                        <TextBox x:Name="IcsNameBox" Grid.Column="1" TextChanged="OnIcsFieldChanged" />
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="72" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LblIcsUrlText" Grid.Column="0" Text="订阅地址" VerticalAlignment="Center" Foreground="#D4DFEE" />
+                                        <TextBox x:Name="IcsUrlBox" Grid.Column="1" TextChanged="OnIcsFieldChanged" />
+                                    </Grid>
+
+                                    <Grid Margin="0,0,0,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="72" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="LblIcsColorText" Grid.Column="0" Text="标记色" VerticalAlignment="Center" Foreground="#D4DFEE" />
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Border Width="20" Height="20" CornerRadius="10" BorderBrush="#394B6B" BorderThickness="1" Margin="0,0,8,0">
+                                                <Ellipse x:Name="IcsColorPreviewDot" Fill="#38BDF8" Margin="2" />
+                                            </Border>
+                                            <TextBox x:Name="IcsColorBox" Width="88" Text="#38BDF8" TextChanged="OnIcsColorTextChanged" />
+                                            <Button Style="{StaticResource ColorSwatchButton}" Background="#38BDF8" Tag="#38BDF8" Click="OnIcsColorPresetClick" ToolTip="#38BDF8" />
+                                            <Button Style="{StaticResource ColorSwatchButton}" Background="#4ADE80" Tag="#4ADE80" Click="OnIcsColorPresetClick" ToolTip="#4ADE80" />
+                                            <Button Style="{StaticResource ColorSwatchButton}" Background="#A78BFA" Tag="#A78BFA" Click="OnIcsColorPresetClick" ToolTip="#A78BFA" />
+                                            <Button Style="{StaticResource ColorSwatchButton}" Background="#FBBF24" Tag="#FBBF24" Click="OnIcsColorPresetClick" ToolTip="#FBBF24" />
+                                            <Button Style="{StaticResource ColorSwatchButton}" Background="#FB7185" Tag="#FB7185" Click="OnIcsColorPresetClick" ToolTip="#FB7185" />
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <CheckBox x:Name="IcsEnabledCheck"
+                                              Style="{StaticResource ToggleSwitchStyle}"
+                                              Content="启用"
+                                              Checked="OnIcsEnabledChanged"
+                                              Unchecked="OnIcsEnabledChanged" />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Card 3: Display & Refresh -->
+                    <Border Style="{StaticResource SettingCardStyle}">
+                        <StackPanel>
+                            <TextBlock x:Name="SecCalendarDisplayText" Text="视图与同步偏好" FontSize="14" FontWeight="SemiBold" Foreground="#F3F7FD" />
+                            <TextBlock x:Name="SecCalendarDisplayDescText" Text="自定义默认卡片视图、刷新周期、农历显示与临近日程提醒光晕" FontSize="11.5" Foreground="{StaticResource TextSecondary}" Margin="0,3,0,14" TextWrapping="Wrap" />
+
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="220" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LblCalendarDefaultViewText" Grid.Column="0" Text="默认视图模式" VerticalAlignment="Center" Foreground="#D4DFEE" />
+                                <ComboBox x:Name="CalendarDefaultViewCombo" Grid.Column="1">
+                                    <ComboBoxItem x:Name="OptViewMinimalMonthItem" Content="极简月历" />
+                                    <ComboBoxItem x:Name="OptViewCompactAgendaItem" Content="紧凑日程" />
+                                    <ComboBoxItem x:Name="OptViewExpandedItem" Content="月历 + 日程展开" />
+                                </ComboBox>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="64" />
+                                    <ColumnDefinition Width="24" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="64" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LblCalendarRefreshMinText" Grid.Column="0" Text="刷新间隔(分)" VerticalAlignment="Center" Foreground="#D4DFEE" Margin="0,0,8,0" />
+                                <TextBox x:Name="CalendarRefreshBox" Grid.Column="1" Text="15" />
+                                <TextBlock x:Name="LblCalendarUpcomingDaysText" Grid.Column="3" Text="未来日程天数" VerticalAlignment="Center" Foreground="#D4DFEE" Margin="0,0,8,0" />
+                                <TextBox x:Name="CalendarUpcomingDaysBox" Grid.Column="4" Text="7" />
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LblWeekStartsMondayText" Grid.Column="0" Text="每周从周一开始" VerticalAlignment="Center" Foreground="#E6EEF8" FontWeight="Medium" />
+                                <CheckBox x:Name="CalendarWeekMonCheck" Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" />
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LblShowLunarText" Grid.Column="0" Text="显示农历日期" VerticalAlignment="Center" Foreground="#E6EEF8" FontWeight="Medium" />
+                                <CheckBox x:Name="CalendarLunarCheck" Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" />
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}" />
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="LblEnableImminentGlowText" Grid.Column="0" Text="日程临近时启用柔和光晕提醒" VerticalAlignment="Center" Foreground="#E6EEF8" FontWeight="Medium" />
+                                <CheckBox x:Name="CalendarImminentGlowCheck" Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+
             <!-- PAGE 3: WIRELESS DEVICES -->
             <Grid x:Name="WirelessPage"
                   Grid.Row="0"
@@ -1291,6 +1603,23 @@
 
                             <Border Style="{StaticResource RowDividerStyle}" />
 
+                            <!-- Audio Control Center row -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="125" />
+                                    <ColumnDefinition Width="185" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE767;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="#60A5FA" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <TextBlock x:Name="RowAudioNameText" Text="音频控制中心" VerticalAlignment="Center" FontWeight="Medium" Foreground="#EEF3FA" />
+                                </StackPanel>
+                                <CheckBox x:Name="AudioEnabledCheck" Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" Content="启用" />
+                                <CheckBox x:Name="AudioClickThroughCheck" Grid.Column="2" Style="{StaticResource ToggleSwitchStyle}" Content="锁定时完全穿透" />
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}" />
+
                             <!-- Battery row -->
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -1321,6 +1650,40 @@
                                 </StackPanel>
                                 <CheckBox x:Name="WeatherEnabledCheck" Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" Content="启用" />
                                 <CheckBox x:Name="WeatherClickThroughCheck" Grid.Column="2" Style="{StaticResource ToggleSwitchStyle}" Content="锁定时完全穿透" />
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}" />
+
+                            <!-- Sun & Moon Arc row -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="125" />
+                                    <ColumnDefinition Width="185" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE706;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="#FF9F5A" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <TextBlock x:Name="RowSunMoonNameText" Text="日月轨迹" VerticalAlignment="Center" FontWeight="Medium" Foreground="#EEF3FA" />
+                                </StackPanel>
+                                <CheckBox x:Name="SunMoonEnabledCheck" Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" Content="启用" />
+                                <CheckBox x:Name="SunMoonClickThroughCheck" Grid.Column="2" Style="{StaticResource ToggleSwitchStyle}" Content="锁定时完全穿透" />
+                            </Grid>
+
+                            <Border Style="{StaticResource RowDividerStyle}" />
+
+                            <!-- Calendar row -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="125" />
+                                    <ColumnDefinition Width="185" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE787;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14" Foreground="#38BDF8" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <TextBlock x:Name="RowCalendarNameText" Text="日历日程" VerticalAlignment="Center" FontWeight="Medium" Foreground="#EEF3FA" />
+                                </StackPanel>
+                                <CheckBox x:Name="CalendarEnabledCheck" Grid.Column="1" Style="{StaticResource ToggleSwitchStyle}" Content="启用" />
+                                <CheckBox x:Name="CalendarClickThroughCheck" Grid.Column="2" Style="{StaticResource ToggleSwitchStyle}" Content="锁定时完全穿透" />
                             </Grid>
 
                             <Border Style="{StaticResource RowDividerStyle}" />

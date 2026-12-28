@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using DesktopWidgets.App.Services;
 using DesktopWidgets.Core.Config;
 using DesktopWidgets.Core.Localization;
@@ -15,6 +16,7 @@ using DesktopWidgets.Core.Logging;
 using DesktopWidgets.Core.Models;
 using MediaColor = System.Windows.Media.Color;
 using MediaColorConverter = System.Windows.Media.ColorConverter;
+using Path = System.IO.Path;
 
 namespace DesktopWidgets.App.Views;
 
@@ -39,15 +41,35 @@ public partial class SettingsWindow : Window
         public bool IsCharging { get; init; }
     }
 
+    private enum IcloudTestState
+    {
+        None,
+        Testing,
+        Success,
+        AuthFailed,
+        Error
+    }
+
     private readonly WidgetManager _manager;
     private readonly AppConfig _draft;
     private readonly ObservableCollection<CustomApiWidgetConfig> _apiItems;
+    private readonly ObservableCollection<IcsSubscriptionConfig> _icsItems;
+    private readonly CancellationTokenSource _testCts = new();
+    private List<CalendarSourceInfo> _discoveredCalendars = [];
     private IReadOnlyList<GeoCityResult> _cityMatches = [];
     private CustomApiWidgetConfig? _selectedApi;
+    private IcsSubscriptionConfig? _selectedIcs;
     private DiagnosticRow? _selectedDiag;
+    private IcloudTestState _icloudTestState = IcloudTestState.None;
+    private int _icloudTestCount;
+    private string? _icloudTestError;
+    private string? _testedAppleId;
+    private string? _testedPrincipalUrl;
+    private string? _testedCalendarHomeUrl;
+    private bool _isUpdatingIcsEditor;
     private bool _isInitializing = true;
 
-    public SettingsWindow(WidgetManager manager)
+    public SettingsWindow(WidgetManager manager, SettingsSection initialSection = SettingsSection.Appearance)
     {
         _manager = manager;
         // Deep-clone current config via JSON so Cancel cleanly discards unsaved changes.
@@ -55,14 +77,38 @@ public partial class SettingsWindow : Window
         _draft = JsonSerializer.Deserialize<AppConfig>(raw) ?? AppConfig.CreateDefault();
         _draft.Normalize();
         _apiItems = new ObservableCollection<CustomApiWidgetConfig>(_draft.CustomApis);
+        _icsItems = new ObservableCollection<IcsSubscriptionConfig>(_draft.Calendar.Subscriptions);
+        _discoveredCalendars = _manager.LastCalendarSnapshot?.Sources
+            .Where(s => s.ProviderKind == CalendarProviderKind.IcloudCalDav)
+            .ToList() ?? [];
 
         InitializeComponent();
         SourceInitialized += (_, _) => ApplyDarkWindowChrome();
+        Closed += (_, _) =>
+        {
+            _testCts.Cancel();
+            _testCts.Dispose();
+        };
         BindDraftToUi();
         ApplyLanguageToUi();
+        SelectSection(initialSection);
         _isInitializing = false;
 
         Loaded += async (_, _) => await ScanWirelessAsync();
+    }
+
+    public void SelectSection(SettingsSection section)
+    {
+        var target = section switch
+        {
+            SettingsSection.Appearance => NavAppearanceRadio,
+            SettingsSection.WeatherApi => NavWeatherApiRadio,
+            SettingsSection.Calendar => NavCalendarRadio,
+            SettingsSection.Wireless => NavWirelessRadio,
+            SettingsSection.Layout => NavLayoutRadio,
+            _ => NavAppearanceRadio
+        };
+        target.IsChecked = true;
     }
 
     private LocalizedStrings L => AppStrings.For(_draft.General.Language);
@@ -141,6 +187,32 @@ public partial class SettingsWindow : Window
             CustomApiListBox.SelectedIndex = 0;
         }
 
+        IcloudEnabledCheck.IsChecked = _draft.Calendar.Icloud.Enabled;
+        IcloudAppleIdBox.Text = _draft.Calendar.Icloud.AppleId;
+        IcloudPasswordSavedHintText.Visibility = !string.IsNullOrWhiteSpace(_draft.Calendar.Icloud.ProtectedAppPasswordBase64)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        RenderDiscoveredCalendars();
+
+        IcsSubListBox.ItemsSource = _icsItems;
+        if (_icsItems.Count > 0)
+        {
+            IcsSubListBox.SelectedIndex = 0;
+        }
+
+        CalendarDefaultViewCombo.SelectedIndex = _draft.Calendar.DefaultViewMode switch
+        {
+            CalendarViewMode.MinimalMonth => 0,
+            CalendarViewMode.CompactAgenda => 1,
+            CalendarViewMode.ExpandedMonthAgenda => 2,
+            _ => 0
+        };
+        CalendarRefreshBox.Text = _draft.Calendar.RefreshMinutes.ToString(CultureInfo.InvariantCulture);
+        CalendarUpcomingDaysBox.Text = _draft.Calendar.UpcomingDays.ToString(CultureInfo.InvariantCulture);
+        CalendarWeekMonCheck.IsChecked = _draft.Calendar.WeekStartsOnMonday;
+        CalendarLunarCheck.IsChecked = _draft.Calendar.ShowLunarDate;
+        CalendarImminentGlowCheck.IsChecked = _draft.Calendar.EnableImminentGlow;
+
         BatteryRefreshBox.Text = _draft.Battery.RefreshSeconds.ToString(CultureInfo.InvariantCulture);
         LowBatteryBox.Text = _draft.Battery.LowBatteryThreshold.ToString(CultureInfo.InvariantCulture);
         BatteryHideEmptyCheck.IsChecked = _draft.Battery.HideWhenEmpty;
@@ -149,10 +221,16 @@ public partial class SettingsWindow : Window
         SysClickThroughCheck.IsChecked = _draft.SystemMonitor.ClickThroughWhenLocked;
         MediaEnabledCheck.IsChecked = _draft.MediaWidget.Enabled;
         MediaClickThroughCheck.IsChecked = _draft.MediaWidget.ClickThroughWhenLocked;
+        AudioEnabledCheck.IsChecked = _draft.AudioWidget.Enabled;
+        AudioClickThroughCheck.IsChecked = _draft.AudioWidget.ClickThroughWhenLocked;
         BatEnabledCheck.IsChecked = _draft.BatteryWidget.Enabled;
         BatClickThroughCheck.IsChecked = _draft.BatteryWidget.ClickThroughWhenLocked;
         WeatherEnabledCheck.IsChecked = _draft.WeatherWidget.Enabled;
         WeatherClickThroughCheck.IsChecked = _draft.WeatherWidget.ClickThroughWhenLocked;
+        SunMoonEnabledCheck.IsChecked = _draft.SunMoonWidget.Enabled;
+        SunMoonClickThroughCheck.IsChecked = _draft.SunMoonWidget.ClickThroughWhenLocked;
+        CalendarEnabledCheck.IsChecked = _draft.CalendarWidget.Enabled;
+        CalendarClickThroughCheck.IsChecked = _draft.CalendarWidget.ClickThroughWhenLocked;
         MediaHideIdleCheck.IsChecked = _draft.Media.HideWhenIdle;
     }
 
@@ -164,12 +242,14 @@ public partial class SettingsWindow : Window
         SidebarSubtitleText.Text = s.SidebarSubtitle;
         NavAppearanceLabel.Text = s.NavAppearance;
         NavWeatherApiLabel.Text = s.NavWeatherApi;
+        NavCalendarLabel.Text = s.NavCalendar;
         NavWirelessLabel.Text = s.NavWireless;
         NavLayoutLabel.Text = s.NavLayout;
 
         // Page titles
         Page1TitleText.Text = s.NavAppearance;
         Page2TitleText.Text = s.NavWeatherApi;
+        PageCalendarTitleText.Text = s.PageCalendarTitle;
         Page4TitleText.Text = s.NavLayout;
 
         // Page 1: Appearance & General
@@ -236,6 +316,42 @@ public partial class SettingsWindow : Window
         ApplyApiDraftButton.Content = s.BtnApplyApiDraft;
         TestApiButton.Content = s.BtnTestApiParse;
 
+        // Page 2B: Calendar Sync
+        SecIcloudCalDavText.Text = s.SecIcloudCalDav;
+        SecIcloudCalDavDescText.Text = s.SecIcloudCalDavDesc;
+        IcloudEnabledCheck.Content = s.LblIcloudEnable;
+        LblAppleIdText.Text = s.LblAppleId;
+        LblAppPasswordText.Text = s.LblAppPassword;
+        IcloudPasswordSavedHintText.Text = s.LblAppPasswordSavedHint;
+        LblAppPasswordGuideText.Text = s.LblAppPasswordGuide;
+        OpenAppleIdButton.Content = s.BtnOpenAppleId;
+        TestIcloudButton.Content = s.BtnTestIcloud;
+        LblDiscoveredCalendarsText.Text = s.LblDiscoveredCalendars;
+        NoCalendarsHintText.Text = s.LblNoCalendarsHint;
+        UpdateIcloudTestStatusText();
+
+        SecIcsSubscriptionsText.Text = s.SecIcsSubscriptions;
+        SecIcsSubscriptionsDescText.Text = s.SecIcsSubscriptionsDesc;
+        AddIcsButton.Content = s.BtnAddIcs;
+        RemoveIcsButton.Content = s.BtnRemoveIcs;
+        LblIcsNameText.Text = s.LblIcsName;
+        LblIcsUrlText.Text = s.LblIcsUrl;
+        LblIcsColorText.Text = s.LblIcsColor;
+        IcsEnabledCheck.Content = s.Enable;
+
+        SecCalendarDisplayText.Text = s.SecCalendarDisplay;
+        SecCalendarDisplayDescText.Text = s.SecCalendarDisplayDesc;
+        LblCalendarDefaultViewText.Text = s.LblCalendarDefaultView;
+        UpdateComboLabels(CalendarDefaultViewCombo,
+            (OptViewMinimalMonthItem, s.OptViewMinimalMonth),
+            (OptViewCompactAgendaItem, s.OptViewCompactAgenda),
+            (OptViewExpandedItem, s.OptViewExpanded));
+        LblCalendarRefreshMinText.Text = s.LblCalendarRefreshMin;
+        LblCalendarUpcomingDaysText.Text = s.LblCalendarUpcomingDays;
+        LblWeekStartsMondayText.Text = s.LblWeekStartsMonday;
+        LblShowLunarText.Text = s.LblShowLunar;
+        LblEnableImminentGlowText.Text = s.LblEnableImminentGlow;
+
         // Page 3: Wireless Diagnostics
         SecWirelessDiagText.Text = s.SecWirelessDiag;
         SecWirelessDiagDescText.Text = s.SecWirelessDiagDesc;
@@ -277,16 +393,25 @@ public partial class SettingsWindow : Window
         SecCardsVisibilityDescText.Text = s.SecCardsVisibilityDesc;
         RowSysNameText.Text = s.TraySysMonitor;
         RowMediaNameText.Text = s.TrayMedia;
+        RowAudioNameText.Text = s.TrayAudio;
         RowBatteryNameText.Text = s.TrayBattery;
         RowWeatherNameText.Text = s.TrayWeather;
+        RowSunMoonNameText.Text = s.TraySunMoon;
+        RowCalendarNameText.Text = s.RowCalendarName;
         SysEnabledCheck.Content = s.Enable;
         MediaEnabledCheck.Content = s.Enable;
+        AudioEnabledCheck.Content = s.Enable;
         BatEnabledCheck.Content = s.Enable;
         WeatherEnabledCheck.Content = s.Enable;
+        SunMoonEnabledCheck.Content = s.Enable;
+        CalendarEnabledCheck.Content = s.Enable;
         SysClickThroughCheck.Content = s.LblClickThroughShort;
         MediaClickThroughCheck.Content = s.LblClickThroughShort;
+        AudioClickThroughCheck.Content = s.LblClickThroughShort;
         BatClickThroughCheck.Content = s.LblClickThroughShort;
         WeatherClickThroughCheck.Content = s.LblClickThroughShort;
+        SunMoonClickThroughCheck.Content = s.LblClickThroughShort;
+        CalendarClickThroughCheck.Content = s.LblClickThroughShort;
         LblMediaHideIdleText.Text = s.LblMediaHideIdle;
         LblMediaHideIdleDescText.Text = s.LblMediaHideIdleDesc;
         SecQuickToolsText.Text = s.SecQuickTools;
@@ -314,13 +439,14 @@ public partial class SettingsWindow : Window
 
     private void OnNavChecked(object sender, RoutedEventArgs e)
     {
-        if (AppearancePage is null || WeatherApiPage is null || WirelessPage is null || LayoutPage is null)
+        if (AppearancePage is null || WeatherApiPage is null || CalendarPage is null || WirelessPage is null || LayoutPage is null)
         {
             return;
         }
 
         AppearancePage.Visibility = NavAppearanceRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         WeatherApiPage.Visibility = NavWeatherApiRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        CalendarPage.Visibility = NavCalendarRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         WirelessPage.Visibility = NavWirelessRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         LayoutPage.Visibility = NavLayoutRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -560,6 +686,321 @@ public partial class SettingsWindow : Window
         }
     }
 
+    private void OnOpenAppleIdClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("https://account.apple.com") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"Open Apple ID portal failed: {ex.Message}");
+        }
+    }
+
+    private void UpdateIcloudTestStatusText()
+    {
+        if (IcloudTestStatusText is null) return;
+        var s = L;
+        switch (_icloudTestState)
+        {
+            case IcloudTestState.None:
+                IcloudTestStatusText.Text = string.Empty;
+                break;
+            case IcloudTestState.Testing:
+                IcloudTestStatusText.Text = s.CalendarTestTesting;
+                IcloudTestStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0x7D, 0xD3, 0xFC));
+                break;
+            case IcloudTestState.Success:
+                IcloudTestStatusText.Text = string.Format(CultureInfo.CurrentCulture, s.CalendarTestSuccessFormat, _icloudTestCount);
+                IcloudTestStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0x4A, 0xDE, 0x80));
+                break;
+            case IcloudTestState.AuthFailed:
+                IcloudTestStatusText.Text = s.CalendarTestAuthFailed;
+                IcloudTestStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0xFB, 0x71, 0x85));
+                break;
+            case IcloudTestState.Error:
+                IcloudTestStatusText.Text = string.Format(CultureInfo.CurrentCulture, s.CalendarTestErrorFormat, _icloudTestError ?? "Unknown error");
+                IcloudTestStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0xFB, 0x71, 0x85));
+                break;
+        }
+    }
+
+    private async void OnTestIcloudClick(object sender, RoutedEventArgs e)
+    {
+        var appleId = IcloudAppleIdBox.Text.Trim();
+        var plainOverride = string.IsNullOrWhiteSpace(IcloudPasswordBox.Password)
+            ? null
+            : IcloudPasswordBox.Password.Trim();
+        var originalAppleId = _manager.CurrentConfig.Calendar.Icloud.AppleId?.Trim() ?? string.Empty;
+        var protectedFallback = string.Equals(appleId, originalAppleId, StringComparison.OrdinalIgnoreCase)
+            ? _draft.Calendar.Icloud.ProtectedAppPasswordBase64
+            : null;
+
+        if (string.IsNullOrWhiteSpace(appleId) ||
+            (plainOverride is null && string.IsNullOrWhiteSpace(protectedFallback)))
+        {
+            _icloudTestState = IcloudTestState.AuthFailed;
+            _icloudTestError = null;
+            UpdateIcloudTestStatusText();
+            return;
+        }
+
+        var ct = _testCts.Token;
+        TestIcloudButton.IsEnabled = false;
+        _icloudTestState = IcloudTestState.Testing;
+        _icloudTestError = null;
+        UpdateIcloudTestStatusText();
+
+        try
+        {
+            var result = await _manager.TestIcloudCalendarAsync(appleId, plainOverride, protectedFallback, ct);
+            if (ct.IsCancellationRequested) return;
+
+            if (result.Success)
+            {
+                _testedAppleId = appleId;
+                _testedPrincipalUrl = result.PrincipalUrl ?? string.Empty;
+                _testedCalendarHomeUrl = result.CalendarHomeUrl ?? string.Empty;
+
+                _discoveredCalendars = result.Calendars.ToList();
+                RenderDiscoveredCalendars();
+
+                _icloudTestState = IcloudTestState.Success;
+                _icloudTestCount = result.Calendars.Count;
+            }
+            else if (result.IsAuthError)
+            {
+                _icloudTestState = IcloudTestState.AuthFailed;
+            }
+            else
+            {
+                _icloudTestState = IcloudTestState.Error;
+                _icloudTestError = result.ErrorMessage;
+            }
+            UpdateIcloudTestStatusText();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _icloudTestState = IcloudTestState.Error;
+                _icloudTestError = ex.Message;
+                UpdateIcloudTestStatusText();
+            }
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                TestIcloudButton.IsEnabled = true;
+            }
+        }
+    }
+
+    private void RenderDiscoveredCalendars()
+    {
+        if (DiscoveredCalendarsPanel is null || NoCalendarsHintText is null) return;
+        DiscoveredCalendarsPanel.Children.Clear();
+
+        if (_discoveredCalendars.Count == 0)
+        {
+            NoCalendarsHintText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        NoCalendarsHintText.Visibility = Visibility.Collapsed;
+        var toggleStyle = TryFindResource("ToggleSwitchStyle") as Style;
+        var disabledSet = new HashSet<string>(_draft.Calendar.Icloud.DisabledCalendarIds, StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 0; i < _discoveredCalendars.Count; i++)
+        {
+            var cal = _discoveredCalendars[i];
+            if (i > 0)
+            {
+                DiscoveredCalendarsPanel.Children.Add(new Border
+                {
+                    Height = 1,
+                    Background = new SolidColorBrush(MediaColor.FromRgb(0x1D, 0x26, 0x38)),
+                    Margin = new Thickness(0, 7, 0, 7)
+                });
+            }
+
+            var row = new Grid();
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var dotColor = TryParseColor(cal.ColorHex, MediaColor.FromRgb(0x38, 0xBD, 0xF8));
+            var dot = new Ellipse
+            {
+                Width = 10,
+                Height = 10,
+                Fill = new SolidColorBrush(dotColor),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0)
+            };
+            Grid.SetColumn(dot, 0);
+
+            var nameText = new TextBlock
+            {
+                Text = cal.Name,
+                Foreground = new SolidColorBrush(MediaColor.FromRgb(0xEE, 0xF3, 0xFA)),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 12, 0)
+            };
+            Grid.SetColumn(nameText, 1);
+
+            var toggle = new System.Windows.Controls.CheckBox
+            {
+                Style = toggleStyle,
+                IsChecked = !disabledSet.Contains(cal.Id),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var calId = cal.Id;
+            toggle.Checked += (_, _) =>
+                _draft.Calendar.Icloud.DisabledCalendarIds.RemoveAll(id => string.Equals(id, calId, StringComparison.OrdinalIgnoreCase));
+            toggle.Unchecked += (_, _) =>
+            {
+                if (!_draft.Calendar.Icloud.DisabledCalendarIds.Any(id => string.Equals(id, calId, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _draft.Calendar.Icloud.DisabledCalendarIds.Add(calId);
+                }
+            };
+            Grid.SetColumn(toggle, 2);
+
+            row.Children.Add(dot);
+            row.Children.Add(nameText);
+            row.Children.Add(toggle);
+            DiscoveredCalendarsPanel.Children.Add(row);
+        }
+    }
+
+    private void OnAddIcsClick(object sender, RoutedEventArgs e)
+    {
+        var isEn = _draft.General.Language == AppLanguage.EnUS;
+        var item = new IcsSubscriptionConfig
+        {
+            Id = Guid.NewGuid().ToString("N")[..8],
+            Name = isEn ? $"Calendar #{_icsItems.Count + 1}" : $"订阅日历 #{_icsItems.Count + 1}",
+            Url = string.Empty,
+            ColorHex = "#38BDF8",
+            Enabled = true
+        };
+        _icsItems.Add(item);
+        IcsSubListBox.SelectedItem = item;
+        IcsNameBox.Focus();
+    }
+
+    private void OnRemoveIcsClick(object sender, RoutedEventArgs e)
+    {
+        if (_selectedIcs is null) return;
+        _icsItems.Remove(_selectedIcs);
+        _selectedIcs = null;
+        IcsEditorPanel.IsEnabled = false;
+        _isUpdatingIcsEditor = true;
+        try
+        {
+            IcsNameBox.Text = string.Empty;
+            IcsUrlBox.Text = string.Empty;
+            IcsColorBox.Text = "#38BDF8";
+            UpdateIcsColorPreviewDot("#38BDF8");
+            IcsEnabledCheck.IsChecked = false;
+        }
+        finally
+        {
+            _isUpdatingIcsEditor = false;
+        }
+    }
+
+    private void OnIcsSubSelected(object sender, SelectionChangedEventArgs e)
+    {
+        _selectedIcs = IcsSubListBox.SelectedItem as IcsSubscriptionConfig;
+        IcsEditorPanel.IsEnabled = _selectedIcs is not null;
+
+        _isUpdatingIcsEditor = true;
+        try
+        {
+            if (_selectedIcs is null)
+            {
+                IcsNameBox.Text = string.Empty;
+                IcsUrlBox.Text = string.Empty;
+                IcsColorBox.Text = "#38BDF8";
+                UpdateIcsColorPreviewDot("#38BDF8");
+                IcsEnabledCheck.IsChecked = false;
+                return;
+            }
+
+            IcsNameBox.Text = _selectedIcs.Name;
+            IcsUrlBox.Text = _selectedIcs.Url;
+            IcsColorBox.Text = _selectedIcs.ColorHex;
+            UpdateIcsColorPreviewDot(_selectedIcs.ColorHex);
+            IcsEnabledCheck.IsChecked = _selectedIcs.Enabled;
+        }
+        finally
+        {
+            _isUpdatingIcsEditor = false;
+        }
+    }
+
+    private void OnIcsFieldChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_isUpdatingIcsEditor || _selectedIcs is null) return;
+        _selectedIcs.Name = string.IsNullOrWhiteSpace(IcsNameBox.Text) ? "ICS Calendar" : IcsNameBox.Text.Trim();
+        _selectedIcs.Url = IcsUrlBox.Text.Trim();
+        if (ReferenceEquals(sender, IcsNameBox))
+        {
+            IcsSubListBox.Items.Refresh();
+        }
+    }
+
+    private void OnIcsColorTextChanged(object sender, TextChangedEventArgs e)
+    {
+        UpdateIcsColorPreviewDot(IcsColorBox.Text);
+        if (_isUpdatingIcsEditor || _selectedIcs is null) return;
+        _selectedIcs.ColorHex = IcsColorBox.Text.Trim();
+    }
+
+    private void OnIcsColorPresetClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button btn && btn.Tag is string hex)
+        {
+            IcsColorBox.Text = hex;
+            UpdateIcsColorPreviewDot(hex);
+            if (_selectedIcs is not null)
+            {
+                _selectedIcs.ColorHex = hex;
+            }
+        }
+    }
+
+    private void OnIcsEnabledChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingIcsEditor || _selectedIcs is null) return;
+        _selectedIcs.Enabled = IcsEnabledCheck.IsChecked == true;
+    }
+
+    private void UpdateIcsColorPreviewDot(string? hex)
+    {
+        if (IcsColorPreviewDot is null || string.IsNullOrWhiteSpace(hex)) return;
+        IcsColorPreviewDot.Fill = new SolidColorBrush(TryParseColor(hex, MediaColor.FromRgb(0x38, 0xBD, 0xF8)));
+    }
+
+    private static MediaColor TryParseColor(string? hex, MediaColor fallback)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return fallback;
+        try
+        {
+            return (MediaColor)MediaColorConverter.ConvertFromString(hex.Trim());
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
     private async void OnScanWirelessClick(object sender, RoutedEventArgs e) => await ScanWirelessAsync();
 
     private async Task ScanWirelessAsync()
@@ -727,6 +1168,72 @@ public partial class SettingsWindow : Window
         if (int.TryParse(WeatherRefreshBox.Text.Trim(), out var wMin))
             _draft.Weather.RefreshMinutes = wMin;
 
+        _draft.Calendar.Icloud.Enabled = IcloudEnabledCheck.IsChecked == true;
+        var originalAppleId = _manager.CurrentConfig.Calendar.Icloud.AppleId?.Trim() ?? string.Empty;
+        var newAppleId = IcloudAppleIdBox.Text.Trim();
+        var appleIdChanged = !string.Equals(newAppleId, originalAppleId, StringComparison.OrdinalIgnoreCase);
+        var matchesTestedAccount =
+            !string.IsNullOrEmpty(_testedAppleId) &&
+            string.Equals(newAppleId, _testedAppleId, StringComparison.OrdinalIgnoreCase);
+        _draft.Calendar.Icloud.AppleId = newAppleId;
+        if (appleIdChanged)
+        {
+            if (matchesTestedAccount)
+            {
+                var discoveredIds = new HashSet<string>(
+                    _discoveredCalendars.Select(c => c.Id),
+                    StringComparer.OrdinalIgnoreCase);
+                _draft.Calendar.Icloud.DisabledCalendarIds.RemoveAll(id => !discoveredIds.Contains(id));
+                _draft.Calendar.Icloud.CachedPrincipalUrl = _testedPrincipalUrl ?? string.Empty;
+                _draft.Calendar.Icloud.CachedCalendarHomeUrl = _testedCalendarHomeUrl ?? string.Empty;
+            }
+            else
+            {
+                _draft.Calendar.Icloud.CachedPrincipalUrl = string.Empty;
+                _draft.Calendar.Icloud.CachedCalendarHomeUrl = string.Empty;
+                _draft.Calendar.Icloud.DisabledCalendarIds.Clear();
+            }
+        }
+        else if (matchesTestedAccount)
+        {
+            _draft.Calendar.Icloud.CachedPrincipalUrl = _testedPrincipalUrl ?? string.Empty;
+            _draft.Calendar.Icloud.CachedCalendarHomeUrl = _testedCalendarHomeUrl ?? string.Empty;
+        }
+        if (!string.IsNullOrWhiteSpace(IcloudPasswordBox.Password))
+        {
+            try
+            {
+                _draft.Calendar.Icloud.ProtectedAppPasswordBase64 =
+                    _manager.ProtectCalendarPassword(IcloudPasswordBox.Password.Trim());
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn($"Failed to protect iCloud App-Specific Password: {ex.Message}");
+                StatusFooterText.Text = string.Format(CultureInfo.CurrentCulture, L.CalendarTestErrorFormat, ex.Message);
+                return;
+            }
+        }
+        else if (appleIdChanged)
+        {
+            _draft.Calendar.Icloud.ProtectedAppPasswordBase64 = string.Empty;
+        }
+
+        _draft.Calendar.Subscriptions = _icsItems.ToList();
+        _draft.Calendar.DefaultViewMode = CalendarDefaultViewCombo.SelectedIndex switch
+        {
+            0 => CalendarViewMode.MinimalMonth,
+            1 => CalendarViewMode.CompactAgenda,
+            2 => CalendarViewMode.ExpandedMonthAgenda,
+            _ => CalendarViewMode.MinimalMonth
+        };
+        if (int.TryParse(CalendarRefreshBox.Text.Trim(), out var cMin))
+            _draft.Calendar.RefreshMinutes = cMin;
+        if (int.TryParse(CalendarUpcomingDaysBox.Text.Trim(), out var cDays))
+            _draft.Calendar.UpcomingDays = cDays;
+        _draft.Calendar.WeekStartsOnMonday = CalendarWeekMonCheck.IsChecked == true;
+        _draft.Calendar.ShowLunarDate = CalendarLunarCheck.IsChecked == true;
+        _draft.Calendar.EnableImminentGlow = CalendarImminentGlowCheck.IsChecked == true;
+
         if (int.TryParse(BatteryRefreshBox.Text.Trim(), out var bSec))
             _draft.Battery.RefreshSeconds = bSec;
         if (int.TryParse(LowBatteryBox.Text.Trim(), out var low))
@@ -737,10 +1244,16 @@ public partial class SettingsWindow : Window
         _draft.SystemMonitor.ClickThroughWhenLocked = SysClickThroughCheck.IsChecked == true;
         _draft.MediaWidget.Enabled = MediaEnabledCheck.IsChecked == true;
         _draft.MediaWidget.ClickThroughWhenLocked = MediaClickThroughCheck.IsChecked == true;
+        _draft.AudioWidget.Enabled = AudioEnabledCheck.IsChecked == true;
+        _draft.AudioWidget.ClickThroughWhenLocked = AudioClickThroughCheck.IsChecked == true;
         _draft.BatteryWidget.Enabled = BatEnabledCheck.IsChecked == true;
         _draft.BatteryWidget.ClickThroughWhenLocked = BatClickThroughCheck.IsChecked == true;
         _draft.WeatherWidget.Enabled = WeatherEnabledCheck.IsChecked == true;
         _draft.WeatherWidget.ClickThroughWhenLocked = WeatherClickThroughCheck.IsChecked == true;
+        _draft.SunMoonWidget.Enabled = SunMoonEnabledCheck.IsChecked == true;
+        _draft.SunMoonWidget.ClickThroughWhenLocked = SunMoonClickThroughCheck.IsChecked == true;
+        _draft.CalendarWidget.Enabled = CalendarEnabledCheck.IsChecked == true;
+        _draft.CalendarWidget.ClickThroughWhenLocked = CalendarClickThroughCheck.IsChecked == true;
         _draft.Media.HideWhenIdle = MediaHideIdleCheck.IsChecked == true;
 
         _draft.CustomApis = _apiItems.ToList();

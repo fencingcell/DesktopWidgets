@@ -1,0 +1,223 @@
+<local:WidgetWindowBase x:Class="DesktopWidgets.App.Views.SunMoonWidget"
+                        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                        xmlns:local="clr-namespace:DesktopWidgets.App.Views"
+                        Title="SunMoonWidget">
+    <Border x:Name="CardRootBorder" Style="{StaticResource CardRootBorderStyle}">
+        <Grid>
+            <!-- Time-varying celestial ambient glow inside the glass (WPF fallback + subtle optical reinforcement) -->
+            <Border x:Name="AmbientGlowOverlay"
+                    CornerRadius="{DynamicResource CardInnerCornerRadius}"
+                    IsHitTestVisible="False"
+                    Opacity="0.22" />
+
+            <!-- Top-left curved liquid lens specular sheen -->
+            <Border CornerRadius="{DynamicResource CardInnerCornerRadius}"
+                    Background="{StaticResource LiquidLensSheenBrush}"
+                    IsHitTestVisible="False" />
+
+            <!-- Top luminous caustic edge lip -->
+            <Border VerticalAlignment="Top"
+                    Height="1"
+                    Margin="16,0"
+                    Background="{DynamicResource TopCausticBrush}"
+                    IsHitTestVisible="False" />
+
+            <StackPanel Margin="14,12">
+                <!-- Header row: phase/moon status + location + expand indicator -->
+                <Grid Margin="0,0,0,2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse x:Name="PhaseDot"
+                                 Width="6"
+                                 Height="6"
+                                 Fill="#F7CE6E"
+                                 Margin="0,0,6,0"
+                                 VerticalAlignment="Center" />
+                        <TextBlock x:Name="PhaseTitleText"
+                                   Text="晴昼日光"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Style="{StaticResource TabularBodyTextStyle}"
+                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <TextBlock x:Name="CityText"
+                                   Text="--"
+                                   FontSize="11"
+                                   MaxWidth="96"
+                                   TextTrimming="CharacterEllipsis"
+                                   Style="{StaticResource TabularBodyTextStyle}"
+                                   Foreground="{DynamicResource MutedTextBrush}"
+                                   VerticalAlignment="Center" />
+                        <Path x:Name="ExpandChevronPath"
+                              Width="8"
+                              Height="5"
+                              Margin="5,1,0,0"
+                              Stretch="Uniform"
+                              Stroke="{DynamicResource MutedTextBrush}"
+                              StrokeThickness="1.4"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              Data="M 0,0.5 L 4,4.5 L 8,0.5"
+                              RenderTransformOrigin="0.5,0.5"
+                              VerticalAlignment="Center">
+                            <Path.RenderTransform>
+                                <RotateTransform x:Name="ExpandChevronRotate" Angle="0" />
+                            </Path.RenderTransform>
+                        </Path>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Celestial trajectory canvas -->
+                <local:SunMoonArcView x:Name="ArcView"
+                                      Height="72"
+                                      Margin="0,2,0,4" />
+
+                <!-- Primary smoked glass timing pill -->
+                <Border Style="{StaticResource InnerGlassPillStyle}" Padding="10,7">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- Left time (Sunrise by day / Prev Sunset by night) -->
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path x:Name="LeftArrowPath"
+                                  Width="7"
+                                  Height="8"
+                                  Margin="0,0,4,0"
+                                  Stretch="Uniform"
+                                  Stroke="{DynamicResource MutedTextBrush}"
+                                  StrokeThickness="1.35"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Data="M 3.5,7.5 L 3.5,1 M 1,3.5 L 3.5,1 L 6,3.5"
+                                  VerticalAlignment="Center" />
+                            <TextBlock x:Name="LeftTimeText"
+                                       Text="--:--"
+                                       FontSize="11.5"
+                                       Style="{StaticResource TabularBodyTextStyle}"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+
+                        <!-- Center countdown -->
+                        <TextBlock x:Name="CountdownText"
+                                   Grid.Column="1"
+                                   Text="--"
+                                   FontSize="11.5"
+                                   FontWeight="SemiBold"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   Margin="6,0"
+                                   TextTrimming="CharacterEllipsis"
+                                   Style="{StaticResource TabularBodyTextStyle}"
+                                   Foreground="{DynamicResource PrimaryTextBrush}" />
+
+                        <!-- Right time (Sunset by day / Next Sunrise by night) -->
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock x:Name="RightTimeText"
+                                       Text="--:--"
+                                       FontSize="11.5"
+                                       Style="{StaticResource TabularBodyTextStyle}"
+                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                       VerticalAlignment="Center" />
+                            <Path x:Name="RightArrowPath"
+                                  Width="7"
+                                  Height="8"
+                                  Margin="4,0,0,0"
+                                  Stretch="Uniform"
+                                  Stroke="{DynamicResource MutedTextBrush}"
+                                  StrokeThickness="1.35"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Data="M 3.5,0.5 L 3.5,7 M 1,4.5 L 3.5,7 L 6,4.5"
+                                  VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Click-expandable astronomy detail pill -->
+                <Border x:Name="DetailsPanel"
+                        Style="{StaticResource InnerGlassPillStyle}"
+                        Padding="10,8"
+                        Margin="0,8,0,0"
+                        Visibility="Collapsed">
+                    <StackPanel>
+                        <UniformGrid Rows="1" Columns="3">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock x:Name="Detail1Label"
+                                           Text="日照时长"
+                                           FontSize="10"
+                                           HorizontalAlignment="Center"
+                                           Style="{StaticResource TabularBodyTextStyle}"
+                                           Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBlock x:Name="Detail1Value"
+                                           Text="--"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Margin="0,2,0,0"
+                                           HorizontalAlignment="Center"
+                                           Style="{StaticResource TabularBodyTextStyle}"
+                                           Foreground="{DynamicResource PrimaryTextBrush}" />
+                            </StackPanel>
+
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock x:Name="Detail2Label"
+                                           Text="太阳高度"
+                                           FontSize="10"
+                                           HorizontalAlignment="Center"
+                                           Style="{StaticResource TabularBodyTextStyle}"
+                                           Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBlock x:Name="Detail2Value"
+                                           Text="--"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Margin="0,2,0,0"
+                                           HorizontalAlignment="Center"
+                                           Style="{StaticResource TabularBodyTextStyle}"
+                                           Foreground="{DynamicResource PrimaryTextBrush}" />
+                            </StackPanel>
+
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock x:Name="Detail3Label"
+                                           Text="黄金时刻"
+                                           FontSize="10"
+                                           HorizontalAlignment="Center"
+                                           Style="{StaticResource TabularBodyTextStyle}"
+                                           Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBlock x:Name="Detail3Value"
+                                           Text="--"
+                                           FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Margin="0,2,0,0"
+                                           HorizontalAlignment="Center"
+                                           Style="{StaticResource TabularBodyTextStyle}"
+                                           Foreground="{DynamicResource PrimaryTextBrush}" />
+                            </StackPanel>
+                        </UniformGrid>
+
+                        <Border Height="1" Background="#1AFFFFFF" Margin="4,7,4,6" />
+
+                        <TextBlock x:Name="MoonSummaryText"
+                                   Text="--"
+                                   FontSize="10.5"
+                                   HorizontalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis"
+                                   Style="{StaticResource TabularBodyTextStyle}"
+                                   Foreground="{DynamicResource SecondaryTextBrush}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
+    </Border>
+</local:WidgetWindowBase>
