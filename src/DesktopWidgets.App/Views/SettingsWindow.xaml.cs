@@ -2,11 +2,9 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using DesktopWidgets.App.Services;
@@ -22,13 +20,6 @@ namespace DesktopWidgets.App.Views;
 
 public partial class SettingsWindow : Window
 {
-    private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
-    private const int DWMWA_BORDER_COLOR = 34;
-    private const int DWMWA_CAPTION_COLOR = 35;
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-
     private sealed class DiagnosticRow
     {
         public string DeviceId { get; init; } = string.Empty;
@@ -83,7 +74,7 @@ public partial class SettingsWindow : Window
             .ToList() ?? [];
 
         InitializeComponent();
-        SourceInitialized += (_, _) => ApplyDarkWindowChrome();
+        InitializeSettingsAppearance();
         Closed += (_, _) =>
         {
             _testCts.Cancel();
@@ -113,27 +104,13 @@ public partial class SettingsWindow : Window
 
     private LocalizedStrings L => AppStrings.For(_draft.General.Language);
 
-    private void ApplyDarkWindowChrome()
-    {
-        try
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            var dark = 1;
-            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
-
-            // Match #0C1018 caption (BGR COLORREF = 0x0018100C) and #222B3D subtle border.
-            var captionColor = 0x0018100C;
-            DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, ref captionColor, sizeof(int));
-            var borderColor = 0x003D2B22;
-            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
-        }
-        catch { }
-    }
-
     private void BindDraftToUi()
     {
         LangZhRadio.IsChecked = _draft.General.Language == AppLanguage.ZhCN;
         LangEnRadio.IsChecked = _draft.General.Language == AppLanguage.EnUS;
+        SettingsSystemRadio.IsChecked = _draft.General.SettingsAppearance == SettingsAppearance.System;
+        SettingsLightRadio.IsChecked = _draft.General.SettingsAppearance == SettingsAppearance.Light;
+        SettingsDarkRadio.IsChecked = _draft.General.SettingsAppearance == SettingsAppearance.Dark;
 
         BackdropModeCombo.SelectedIndex = _draft.General.BackdropMode switch
         {
@@ -202,9 +179,7 @@ public partial class SettingsWindow : Window
 
         CalendarDefaultViewCombo.SelectedIndex = _draft.Calendar.DefaultViewMode switch
         {
-            CalendarViewMode.MinimalMonth => 0,
             CalendarViewMode.CompactAgenda => 1,
-            CalendarViewMode.ExpandedMonthAgenda => 2,
             _ => 0
         };
         CalendarRefreshBox.Text = _draft.Calendar.RefreshMinutes.ToString(CultureInfo.InvariantCulture);
@@ -232,6 +207,7 @@ public partial class SettingsWindow : Window
         CalendarEnabledCheck.IsChecked = _draft.CalendarWidget.Enabled;
         CalendarClickThroughCheck.IsChecked = _draft.CalendarWidget.ClickThroughWhenLocked;
         MediaHideIdleCheck.IsChecked = _draft.Media.HideWhenIdle;
+        ClearLyricsApiKeyCheck.IsEnabled = !string.IsNullOrWhiteSpace(_draft.Media.ProtectedLyricsApiKeyBase64);
     }
 
     private void ApplyLanguageToUi()
@@ -239,7 +215,6 @@ public partial class SettingsWindow : Window
         var s = L;
 
         Title = s.SettingsWindowTitle;
-        SidebarSubtitleText.Text = s.SidebarSubtitle;
         NavAppearanceLabel.Text = s.NavAppearance;
         NavWeatherApiLabel.Text = s.NavWeatherApi;
         NavCalendarLabel.Text = s.NavCalendar;
@@ -254,13 +229,16 @@ public partial class SettingsWindow : Window
 
         // Page 1: Appearance & General
         SecGlassLookText.Text = s.SecGlassLook;
-        SecGlassLookDescText.Text = s.SecGlassLookDesc;
         LblBackdropModeText.Text = s.LblBackdropMode;
         UpdateComboLabels(BackdropModeCombo,
             (OptCrystalLiquidItem, s.OptCrystalLiquid),
             (OptSoftBlurItem, s.OptSoftBlur),
             (OptHeavyAcrylicItem, s.OptHeavyAcrylic));
 
+        SettingsAppearanceTitleText.Text = s.SettingsAppearanceTitle;
+        SettingsSystemRadio.Content = s.SettingsAppearanceSystem;
+        SettingsLightRadio.Content = s.SettingsAppearanceLight;
+        SettingsDarkRadio.Content = s.SettingsAppearanceDark;
         LblColorThemeText.Text = s.LblColorTheme;
         UpdateComboLabels(ThemeCombo,
             (OptThemeLiquidItem, s.OptThemeLiquid),
@@ -272,7 +250,6 @@ public partial class SettingsWindow : Window
         LblGlassTintOpacityText.Text = s.LblGlassTintOpacity;
 
         SecPerfSystemText.Text = s.SecPerfSystem;
-        SecPerfSystemDescText.Text = s.SecPerfSystemDesc;
         LblSysRefreshRateText.Text = s.LblSysRefreshRate;
         UpdateComboLabels(SystemRefreshCombo,
             (OptRefresh1sItem, s.OptRefresh1s),
@@ -281,15 +258,11 @@ public partial class SettingsWindow : Window
             (OptRefresh5sItem, s.OptRefresh5s));
 
         LblPauseFullscreenText.Text = s.LblPauseFullscreen;
-        LblPauseFullscreenDescText.Text = s.LblPauseFullscreenDesc;
         LblLaunchAtStartupText.Text = s.LblLaunchAtStartup;
-        LblLaunchAtStartupDescText.Text = s.LblLaunchAtStartupDesc;
         LblLockLayoutText.Text = s.LblLockLayout;
-        LblLockLayoutDescText.Text = s.LblLockLayoutDesc;
 
         // Page 2: Weather & Custom API
         SecWeatherText.Text = s.SecWeather;
-        SecWeatherDescText.Text = s.SecWeatherDesc;
         AutoDetectLocationCheck.Content = s.LblAutoIpLocation;
         DetectIpButton.Content = s.BtnDetectIpNow;
         LblManualSearchText.Text = s.LblManualSearch;
@@ -305,7 +278,6 @@ public partial class SettingsWindow : Window
         LblRefreshMinutesText.Text = s.LblRefreshMinutes;
 
         SecCustomApiText.Text = s.SecCustomApi;
-        SecCustomApiDescText.Text = s.SecCustomApiDesc;
         AddApiCardButton.Content = s.BtnAddApiCard;
         DeleteApiCardButton.Content = s.Delete;
         LblApiTitleText.Text = s.LblApiTitle;
@@ -318,7 +290,6 @@ public partial class SettingsWindow : Window
 
         // Page 2B: Calendar Sync
         SecIcloudCalDavText.Text = s.SecIcloudCalDav;
-        SecIcloudCalDavDescText.Text = s.SecIcloudCalDavDesc;
         IcloudEnabledCheck.Content = s.LblIcloudEnable;
         LblAppleIdText.Text = s.LblAppleId;
         LblAppPasswordText.Text = s.LblAppPassword;
@@ -331,7 +302,6 @@ public partial class SettingsWindow : Window
         UpdateIcloudTestStatusText();
 
         SecIcsSubscriptionsText.Text = s.SecIcsSubscriptions;
-        SecIcsSubscriptionsDescText.Text = s.SecIcsSubscriptionsDesc;
         AddIcsButton.Content = s.BtnAddIcs;
         RemoveIcsButton.Content = s.BtnRemoveIcs;
         LblIcsNameText.Text = s.LblIcsName;
@@ -340,12 +310,10 @@ public partial class SettingsWindow : Window
         IcsEnabledCheck.Content = s.Enable;
 
         SecCalendarDisplayText.Text = s.SecCalendarDisplay;
-        SecCalendarDisplayDescText.Text = s.SecCalendarDisplayDesc;
         LblCalendarDefaultViewText.Text = s.LblCalendarDefaultView;
         UpdateComboLabels(CalendarDefaultViewCombo,
             (OptViewMinimalMonthItem, s.OptViewMinimalMonth),
-            (OptViewCompactAgendaItem, s.OptViewCompactAgenda),
-            (OptViewExpandedItem, s.OptViewExpanded));
+            (OptViewCompactAgendaItem, s.OptViewCompactAgenda));
         LblCalendarRefreshMinText.Text = s.LblCalendarRefreshMin;
         LblCalendarUpcomingDaysText.Text = s.LblCalendarUpcomingDays;
         LblWeekStartsMondayText.Text = s.LblWeekStartsMonday;
@@ -354,7 +322,6 @@ public partial class SettingsWindow : Window
 
         // Page 3: Wireless Diagnostics
         SecWirelessDiagText.Text = s.SecWirelessDiag;
-        SecWirelessDiagDescText.Text = s.SecWirelessDiagDesc;
         ScanWirelessButton.Content = s.BtnScanWireless;
         LblRefreshSecText.Text = s.LblRefreshSec;
         LblLowBatteryPctText.Text = s.LblLowBatteryPct;
@@ -390,7 +357,6 @@ public partial class SettingsWindow : Window
 
         // Page 4: Cards & Layout
         SecCardsVisibilityText.Text = s.SecCardsVisibility;
-        SecCardsVisibilityDescText.Text = s.SecCardsVisibilityDesc;
         RowSysNameText.Text = s.TraySysMonitor;
         RowMediaNameText.Text = s.TrayMedia;
         RowAudioNameText.Text = s.TrayAudio;
@@ -413,13 +379,14 @@ public partial class SettingsWindow : Window
         SunMoonClickThroughCheck.Content = s.LblClickThroughShort;
         CalendarClickThroughCheck.Content = s.LblClickThroughShort;
         LblMediaHideIdleText.Text = s.LblMediaHideIdle;
-        LblMediaHideIdleDescText.Text = s.LblMediaHideIdleDesc;
+        LyricsApiKeyLabel.Text = s.MediaLyricsApiKey;
+        LyricsApiKeyDescription.Text = s.MediaLyricsApiDescription;
+        ClearLyricsApiKeyCheck.Content = s.MediaLyricsClearApiKey;
         SecQuickToolsText.Text = s.SecQuickTools;
         ResetLayoutButton.Content = s.BtnResetRightStack;
         OpenDataFolderButton.Content = s.BtnOpenDataFolder;
 
-        // Footer
-        StatusFooterText.Text = s.FooterHint;
+        // Footer (quiet by default; shows live action feedback only)
         CancelButton.Content = s.Cancel;
         SaveButton.Content = s.SaveAndApply;
     }
@@ -444,11 +411,19 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        AppearancePage.Visibility = NavAppearanceRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        WeatherApiPage.Visibility = NavWeatherApiRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        CalendarPage.Visibility = NavCalendarRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        WirelessPage.Visibility = NavWirelessRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        LayoutPage.Visibility = NavLayoutRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        FrameworkElement next = sender switch
+        {
+            var nav when ReferenceEquals(nav, NavWeatherApiRadio) => WeatherApiPage,
+            var nav when ReferenceEquals(nav, NavCalendarRadio) => CalendarPage,
+            var nav when ReferenceEquals(nav, NavWirelessRadio) => WirelessPage,
+            var nav when ReferenceEquals(nav, NavLayoutRadio) => LayoutPage,
+            _ => AppearancePage
+        };
+        foreach (var page in new FrameworkElement[] { AppearancePage, WeatherApiPage, CalendarPage, WirelessPage, LayoutPage })
+        {
+            page.Visibility = ReferenceEquals(page, next) ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (!_isInitializing) AnimateSettingsPage(next);
     }
 
     private void OnLanguageRadioChecked(object sender, RoutedEventArgs e)
@@ -709,19 +684,19 @@ public partial class SettingsWindow : Window
                 break;
             case IcloudTestState.Testing:
                 IcloudTestStatusText.Text = s.CalendarTestTesting;
-                IcloudTestStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0x7D, 0xD3, 0xFC));
+                IcloudTestStatusText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBlue");
                 break;
             case IcloudTestState.Success:
                 IcloudTestStatusText.Text = string.Format(CultureInfo.CurrentCulture, s.CalendarTestSuccessFormat, _icloudTestCount);
-                IcloudTestStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0x4A, 0xDE, 0x80));
+                IcloudTestStatusText.SetResourceReference(TextBlock.ForegroundProperty, "SuccessInk");
                 break;
             case IcloudTestState.AuthFailed:
                 IcloudTestStatusText.Text = s.CalendarTestAuthFailed;
-                IcloudTestStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0xFB, 0x71, 0x85));
+                IcloudTestStatusText.SetResourceReference(TextBlock.ForegroundProperty, "DangerInk");
                 break;
             case IcloudTestState.Error:
                 IcloudTestStatusText.Text = string.Format(CultureInfo.CurrentCulture, s.CalendarTestErrorFormat, _icloudTestError ?? "Unknown error");
-                IcloudTestStatusText.Foreground = new SolidColorBrush(MediaColor.FromRgb(0xFB, 0x71, 0x85));
+                IcloudTestStatusText.SetResourceReference(TextBlock.ForegroundProperty, "DangerInk");
                 break;
         }
     }
@@ -819,12 +794,9 @@ public partial class SettingsWindow : Window
             var cal = _discoveredCalendars[i];
             if (i > 0)
             {
-                DiscoveredCalendarsPanel.Children.Add(new Border
-                {
-                    Height = 1,
-                    Background = new SolidColorBrush(MediaColor.FromRgb(0x1D, 0x26, 0x38)),
-                    Margin = new Thickness(0, 7, 0, 7)
-                });
+                var divider = new Border { Height = 1, Margin = new Thickness(0, 8, 0, 8) };
+                divider.SetResourceReference(Border.BackgroundProperty, "DividerBrush");
+                DiscoveredCalendarsPanel.Children.Add(divider);
             }
 
             var row = new Grid();
@@ -846,7 +818,6 @@ public partial class SettingsWindow : Window
             var nameText = new TextBlock
             {
                 Text = cal.Name,
-                Foreground = new SolidColorBrush(MediaColor.FromRgb(0xEE, 0xF3, 0xFA)),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(0, 0, 12, 0)
@@ -1117,6 +1088,9 @@ public partial class SettingsWindow : Window
 
     private void OnCancelClick(object sender, RoutedEventArgs e) => Close();
 
+    public void RevealLyricsSettings()
+        => Dispatcher.InvokeAsync(() => LyricsApiKeyBox.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
+
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
         ApplyCurrentApiEditorToSelected();
@@ -1204,7 +1178,7 @@ public partial class SettingsWindow : Window
             try
             {
                 _draft.Calendar.Icloud.ProtectedAppPasswordBase64 =
-                    _manager.ProtectCalendarPassword(IcloudPasswordBox.Password.Trim());
+                    _manager.ProtectCredential(IcloudPasswordBox.Password.Trim());
             }
             catch (Exception ex)
             {
@@ -1221,9 +1195,7 @@ public partial class SettingsWindow : Window
         _draft.Calendar.Subscriptions = _icsItems.ToList();
         _draft.Calendar.DefaultViewMode = CalendarDefaultViewCombo.SelectedIndex switch
         {
-            0 => CalendarViewMode.MinimalMonth,
             1 => CalendarViewMode.CompactAgenda,
-            2 => CalendarViewMode.ExpandedMonthAgenda,
             _ => CalendarViewMode.MinimalMonth
         };
         if (int.TryParse(CalendarRefreshBox.Text.Trim(), out var cMin))
@@ -1255,6 +1227,22 @@ public partial class SettingsWindow : Window
         _draft.CalendarWidget.Enabled = CalendarEnabledCheck.IsChecked == true;
         _draft.CalendarWidget.ClickThroughWhenLocked = CalendarClickThroughCheck.IsChecked == true;
         _draft.Media.HideWhenIdle = MediaHideIdleCheck.IsChecked == true;
+        if (ClearLyricsApiKeyCheck.IsChecked == true)
+        {
+            _draft.Media.ProtectedLyricsApiKeyBase64 = string.Empty;
+        }
+        else if (!string.IsNullOrWhiteSpace(LyricsApiKeyBox.Password))
+        {
+            try
+            {
+                _draft.Media.ProtectedLyricsApiKeyBase64 = _manager.ProtectCredential(LyricsApiKeyBox.Password.Trim());
+            }
+            catch (Exception)
+            {
+                StatusFooterText.Text = L.MediaLyricsKeySaveError;
+                return;
+            }
+        }
 
         _draft.CustomApis = _apiItems.ToList();
 

@@ -3,26 +3,59 @@
                         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                         xmlns:local="clr-namespace:DesktopWidgets.App.Views"
                         Title="BatteryWidget">
+    <local:WidgetWindowBase.Resources>
+        <Style x:Key="BatteryPercentStyle" TargetType="TextBlock" BasedOn="{StaticResource TabularBodyTextStyle}">
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Level}" Value="Low">
+                    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="Critical">
+                    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="Charging">
+                    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="BatteryProgressStyle" TargetType="ProgressBar" BasedOn="{StaticResource ThinProgressBarStyle}">
+            <Setter Property="Foreground" Value="{DynamicResource ProgressFillBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Level}" Value="Low">
+                    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="Critical">
+                    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Level}" Value="Charging">
+                    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </local:WidgetWindowBase.Resources>
+
     <Border x:Name="CardRootBorder" Style="{StaticResource CardRootBorderStyle}">
         <Grid>
             <Border CornerRadius="{DynamicResource CardInnerCornerRadius}" Background="{StaticResource LiquidLensSheenBrush}" IsHitTestVisible="False" />
-            <Border VerticalAlignment="Top" Height="1" Margin="16,0" Background="{DynamicResource TopCausticBrush}" IsHitTestVisible="False" />
+            <Border VerticalAlignment="Top" Height="1" Margin="18,0" Background="{StaticResource TopCausticBrush}" IsHitTestVisible="False" />
 
-            <StackPanel Margin="14,12">
+            <!-- Apple HIG Batteries layout: uniform 12px margin + single concentric well with hairline row dividers -->
+            <StackPanel Margin="{StaticResource WidgetContentMargin}">
                 <!-- Header -->
-                <Grid Margin="0,0,0,8">
+                <Grid Margin="{StaticResource WidgetHeaderMargin}">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock x:Name="BatteryTitleText" Text="无线电量" Style="{StaticResource WidgetTitleStyle}" VerticalAlignment="Center" />
                     <Border Grid.Column="1"
                             HorizontalAlignment="Right"
-                            CornerRadius="8"
+                            CornerRadius="{DynamicResource MicroBadgeCornerRadius}"
                             Background="{DynamicResource InnerPillBrush}"
                             BorderBrush="{DynamicResource InnerPillBorderBrush}"
                             BorderThickness="0.8"
-                            Padding="7,1">
+                            Padding="8,2" Margin="4,0,0,0">
                         <TextBlock x:Name="CountText"
                                    FontSize="10"
                                    Style="{StaticResource TabularBodyTextStyle}"
@@ -31,75 +64,102 @@
                     </Border>
                 </Grid>
 
-                <!-- Empty state -->
-                <TextBlock x:Name="EmptyText"
-                           Text="未检测到可上报电量的无线设备"
-                           FontSize="11.5"
-                           Style="{StaticResource TabularBodyTextStyle}"
-                           Foreground="{DynamicResource MutedTextBrush}"
-                           Margin="0,6"
-                           Visibility="Visible" />
+                <!-- Unified concentric device container (zero trailing margin asymmetry) -->
+                <Border Style="{StaticResource InnerGlassPillStyle}" Padding="8">
+                    <StackPanel>
+                        <!-- Empty state -->
+                        <TextBlock x:Name="EmptyText"
+                                   Text="未检测到可上报电量的无线设备"
+                                   FontSize="11.5"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Style="{StaticResource TabularBodyTextStyle}"
+                                   Foreground="{DynamicResource MutedTextBrush}"
+                                   Margin="0,4"
+                                   Visibility="Visible" />
 
-                <!-- Device list -->
-                <ItemsControl x:Name="DevicesList">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border Style="{StaticResource InnerGlassPillStyle}" Padding="9,7" Margin="0,0,0,6">
-                                <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition Height="Auto" />
-                                    </Grid.RowDefinitions>
-                                    <Grid Grid.Row="0" Margin="0,0,0,5">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="22" />
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
+                        <!-- Connected wireless devices separated by crisp inset hairlines -->
+                        <ItemsControl x:Name="DevicesList">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel>
+                                        <Border Style="{StaticResource GlassHairlineDividerStyle}"
+                                                Margin="0,8"
+                                                Visibility="{Binding DividerVisibility}" />
 
-                                        <TextBlock Grid.Column="0"
-                                                   FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
-                                                   FontSize="13"
-                                                   VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource PrimaryTextBrush}"
-                                                   Text="{Binding IconGlyph}" />
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
 
-                                        <TextBlock Grid.Column="1"
-                                                   FontSize="12"
-                                                   TextTrimming="CharacterEllipsis"
-                                                   VerticalAlignment="Center"
-                                                   Style="{StaticResource TabularBodyTextStyle}"
-                                                   Foreground="{DynamicResource PrimaryTextBrush}"
-                                                   Text="{Binding Name}" />
+                                            <!-- Circular glass glyph badge -->
+                                            <Border Grid.Column="0"
+                                                    Width="26"
+                                                    Height="26"
+                                                    CornerRadius="13"
+                                                    Background="{DynamicResource GlassButtonBrush}"
+                                                    BorderBrush="{DynamicResource GlassButtonBorderBrush}"
+                                                    BorderThickness="0.8"
+                                                    Margin="0,0,8,0"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                           FontSize="12.5"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                                           Text="{Binding IconGlyph}" />
+                                            </Border>
 
-                                        <TextBlock Grid.Column="2"
-                                                   Text="⚡"
-                                                   FontSize="10"
-                                                   Margin="4,0,2,0"
-                                                   VerticalAlignment="Center"
-                                                   Foreground="{DynamicResource SuccessBrush}"
-                                                   Visibility="{Binding ChargingVisibility}" />
+                                            <!-- Device name, percentage & bar -->
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <Grid Margin="0,0,0,4">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
 
-                                        <TextBlock Grid.Column="3"
-                                                   FontSize="12"
-                                                   FontWeight="SemiBold"
-                                                   VerticalAlignment="Center"
-                                                   Style="{StaticResource TabularBodyTextStyle}"
-                                                   Foreground="{Binding LevelBrush}"
-                                                   Text="{Binding PercentText}" />
-                                    </Grid>
+                                                    <TextBlock Grid.Column="0"
+                                                               FontSize="12"
+                                                               FontWeight="Medium"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center"
+                                                               Style="{StaticResource TabularBodyTextStyle}"
+                                                               Foreground="{DynamicResource PrimaryTextBrush}"
+                                                               Text="{Binding Name}"
+                                                               ToolTip="{Binding Name}" />
 
-                                    <ProgressBar Grid.Row="1"
-                                                 Height="4.5"
-                                                 Style="{StaticResource ThinProgressBarStyle}"
-                                                 Foreground="{Binding LevelBrush}"
-                                                 Value="{Binding Percentage}" />
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                                                    <Path Grid.Column="1"
+                                                          Width="7.5"
+                                                          Height="10"
+                                                          Stretch="Uniform"
+                                                          Margin="5,0,3,0"
+                                                          VerticalAlignment="Center"
+                                                          Fill="{DynamicResource SuccessBrush}"
+                                                          Data="M6.8,0 L0.6,6.8 L4.6,6.8 L3.2,12 L9.4,5.2 L5.4,5.2 Z"
+                                                          Visibility="{Binding ChargingVisibility}" />
+
+                                                    <TextBlock Grid.Column="2"
+                                                               FontSize="12"
+                                                               FontWeight="SemiBold"
+                                                               Margin="4,0,0,0"
+                                                               VerticalAlignment="Center"
+                                                               Style="{StaticResource BatteryPercentStyle}"
+                                                               Text="{Binding PercentText}" />
+                                                </Grid>
+
+                                                <ProgressBar Height="4"
+                                                             Style="{StaticResource BatteryProgressStyle}"
+                                                             Value="{Binding Percentage}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </Grid>
     </Border>

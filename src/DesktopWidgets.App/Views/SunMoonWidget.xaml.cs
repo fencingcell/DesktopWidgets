@@ -50,7 +50,11 @@ public partial class SunMoonWidget : WidgetWindowBase
     {
         _isExpanded = !_isExpanded;
         DetailsPanel.Visibility = _isExpanded ? Visibility.Visible : Visibility.Collapsed;
-        ExpandChevronRotate.Angle = _isExpanded ? 180.0 : 0.0;
+        AnimateChevronRotation(ExpandChevronRotate, _isExpanded ? 180.0 : 0.0);
+        if (_isExpanded)
+        {
+            AnimateDisclosureReveal(DetailsPanel);
+        }
         UpdateLayout();
         SyncAmbientGlow();
     }

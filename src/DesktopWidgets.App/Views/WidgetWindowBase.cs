@@ -23,10 +23,11 @@ public abstract class WidgetWindowBase : Window
 {
     private const int WmWindowPosChanging = 0x0046;
     private const int WmDeviceChange = 0x0219;
-    private const double BackdropPadPixels = 26.0;
 
     private HwndSource? _hwndSource;
     private IntPtr _hwnd;
+    private IntPtr _displayRegistration;
+    internal event Action<bool>? DisplayOffChanged;
     private DesktopPinGuard? _pinGuard;
     private DesktopBackdropService? _backdropService;
     private Func<IReadOnlyList<WidgetRect>>? _siblingProvider;
@@ -43,7 +44,20 @@ public abstract class WidgetWindowBase : Window
     private double _lastReportedHeight;
     private double _lastVisibleHeight;
     private double? _activeTopAnimTarget;
+    private double? _activeColumnLeftTarget;
     private int _topAnimGeneration;
+    private int _opacityAnimGeneration;
+    private DampedSpring _springExpand = new(0.0);
+    private bool _horizontalMorphActive;
+    private bool _isExpandingTarget;
+    private bool _hwndWidenedForMorph;
+    private double _targetDetailWidth;
+    private double _requestedDetailWidth;
+    private double _collapsedBaseLeft;
+    private bool _hasCollapsedBaseLeft;
+    private double _expandedWindowLeft;
+    private bool _expandedToLeft;
+    private double _currentVisibleCardWidth;
 
     // GPU HLSL Liquid Glass Refraction Lens + Damped Spring Physics
     private System.Windows.Shapes.Rectangle? _lensBackdropRect;
@@ -90,10 +104,33 @@ public abstract class WidgetWindowBase : Window
         => (bool)element.GetValue(IsInteractiveControlProperty);
 
     public string WidgetId { get; }
+    internal IntPtr WindowHandle => _hwnd;
+    internal bool IsReflowing => _activeTopAnimTarget.HasValue || _horizontalMorphActive;
+    internal bool IsOccluded { get; private set; }
+    internal bool NeedsBackdrop => IsVisible && !_isAutoHidden && !IsOccluded && _lensEffect is not null;
+
+    internal void SetOccluded(bool covered)
+    {
+        if (IsOccluded == covered) return;
+        IsOccluded = covered;
+        if (!covered)
+        {
+            UpdateLensBackdropViewbox();
+        }
+    }
+
     public bool IsUserDragging => _isDragging;
     public bool IsAutoHidden => _isAutoHidden;
     public double LastVisibleHeight => _lastVisibleHeight;
-    public bool IsInteractiveActive => !_isAutoHidden && (_isDragging || _springLoopActive || IsMouseOver);
+    public double AnchorLeft => (IsHorizontallyExpanded || _horizontalMorphActive || _hwndWidenedForMorph) && _hasCollapsedBaseLeft
+        ? _collapsedBaseLeft
+        : Left;
+    protected double BaseCardWidth => _general.CardWidth;
+    protected bool IsHorizontallyExpanded => _isExpandingTarget && _targetDetailWidth > 0.5;
+    protected bool HasHorizontalExpansionVisual => _isExpandingTarget || _horizontalMorphActive || _hwndWidenedForMorph;
+    protected bool ExpandedToLeft => _expandedToLeft;
+    protected double ExpandedDetailWidth => _targetDetailWidth;
+    public bool IsInteractiveActive => !_isAutoHidden && (_isDragging || _springLoopActive || _horizontalMorphActive || IsMouseOver);
 
     public event Action<string, double, double>? PositionCommitted;
     public event Action<string, double>? CardHeightChanged;
@@ -102,8 +139,12 @@ public abstract class WidgetWindowBase : Window
 
     protected virtual Border? CardBorderElement => FindName("CardRootBorder") as Border;
     protected virtual bool HasClickAction => false;
+    protected virtual bool AllowDrag => true;
+    protected virtual bool UsesUniformCardWidth => true;
     protected virtual void OnCardClicked() { }
     protected virtual void OnHoverStateChanged(bool isHovered) { }
+    protected virtual void OnBeforeDragStart() { }
+    protected virtual void OnHorizontalMorphProgress(double progress, bool expandsToLeft, double baseWidth, double maxDetailWidth) { }
 
     protected WidgetWindowBase(string widgetId)
     {
@@ -180,11 +221,51 @@ public abstract class WidgetWindowBase : Window
         _general = general;
         _placement = placement;
 
-        Width = general.CardWidth;
-        MinWidth = general.CardWidth;
-        MaxWidth = general.CardWidth;
+        if (_isExpandingTarget && _requestedDetailWidth > 0.5)
+        {
+            var baseLeft = _hasCollapsedBaseLeft ? _collapsedBaseLeft : Left;
+            var res = HorizontalExpandLayout.ComputeExpandedBounds(
+                baseLeft,
+                general.CardWidth,
+                _requestedDetailWidth,
+                ResolveCurrentScreenWorkArea());
+            _targetDetailWidth = res.DetailWidth;
+            _expandedWindowLeft = res.ExpandedLeft;
+            _expandedToLeft = res.ExpandsToLeft;
+            _horizontalMorphActive = false;
+            _springExpand.SnapTo(1.0);
+            _currentVisibleCardWidth = res.ExpandedWidth;
+            _hwndWidenedForMorph = false;
+            ResetCardBorderMorphOverrides();
+            OnHorizontalMorphProgress(1.0, res.ExpandsToLeft, general.CardWidth, res.DetailWidth);
+            ApplyWindowBoundsAtomic(res.ExpandedLeft, res.ExpandedWidth);
+        }
+        else
+        {
+            var restoreLeft = (_horizontalMorphActive || _hwndWidenedForMorph) && _hasCollapsedBaseLeft;
+            _horizontalMorphActive = false;
+            _isExpandingTarget = false;
+            _springExpand.SnapTo(0.0);
+            _targetDetailWidth = 0;
+            _requestedDetailWidth = 0;
+            _currentVisibleCardWidth = 0;
+            _hwndWidenedForMorph = false;
+            _expandedToLeft = false;
+            ResetCardBorderMorphOverrides();
+            if (restoreLeft)
+            {
+                ApplyWindowBoundsAtomic(_collapsedBaseLeft, general.CardWidth);
+            }
+            else if (UsesUniformCardWidth)
+            {
+                Width = general.CardWidth;
+                MinWidth = general.CardWidth;
+                MaxWidth = general.CardWidth;
+            }
+            OnHorizontalMorphProgress(0.0, false, general.CardWidth, 0);
+        }
 
-        var isEditMode = !general.LayoutLocked;
+        var isEditMode = !general.LayoutLocked && AllowDrag;
         Cursor = isEditMode
             ? System.Windows.Input.Cursors.SizeAll
             : (HasClickAction ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow);
@@ -202,6 +283,320 @@ public abstract class WidgetWindowBase : Window
         }
     }
 
+    internal void SyncFixedBounds(double left, double top, double width, double height)
+    {
+        var w = Math.Max(120.0, Math.Round(width));
+        var h = Math.Max(80.0, Math.Round(height));
+        var l = Math.Round(left);
+        var t = Math.Round(top);
+
+        MinWidth = 0;
+        MaxWidth = double.PositiveInfinity;
+        MinHeight = 0;
+        MaxHeight = double.PositiveInfinity;
+        Width = w;
+        Height = h;
+        MinWidth = w;
+        MaxWidth = w;
+        MinHeight = h;
+        MaxHeight = h;
+        Left = l;
+        Top = t;
+
+        if (_hwnd != IntPtr.Zero && PresentationSource.FromVisual(this)?.CompositionTarget is { } target)
+        {
+            var m = target.TransformToDevice;
+            var tl = m.Transform(new System.Windows.Point(l, t));
+            DesktopWindowHost.SetWindowBounds(
+                _hwnd,
+                (int)Math.Round(tl.X),
+                (int)Math.Round(tl.Y),
+                Math.Max(1, (int)Math.Round(w * m.M11)),
+                Math.Max(1, (int)Math.Round(h * m.M22)));
+        }
+
+        UpdateLensBackdropViewbox();
+    }
+
+    protected void SetHorizontalExpansion(
+        bool expanded,
+        double desiredDetailWidth = HorizontalExpandLayout.DefaultDetailPaneWidth,
+        bool animate = true)
+    {
+        var canAnimate = animate && IsLoaded && IsVisible && !_isAutoHidden && _hwnd != IntPtr.Zero;
+        var usePreallocatedCanvas = canAnimate && _general.BackdropMode == GlassBackdropMode.CrystalLiquid && CardBorderElement is not null;
+
+        if (expanded)
+        {
+            // Already cleanly settled at the requested expanded width -> nothing to re-animate.
+            if (_isExpandingTarget &&
+                !_horizontalMorphActive &&
+                Math.Abs(_springExpand.Value - 1.0) < 0.001 &&
+                Math.Abs(_requestedDetailWidth - Math.Max(0, desiredDetailWidth)) < 0.5)
+            {
+                return;
+            }
+
+            if (!_hasCollapsedBaseLeft || (!_isExpandingTarget && !_horizontalMorphActive && !_hwndWidenedForMorph))
+            {
+                _collapsedBaseLeft = Left;
+                _hasCollapsedBaseLeft = true;
+            }
+
+            _requestedDetailWidth = Math.Max(0, desiredDetailWidth);
+            var res = HorizontalExpandLayout.ComputeExpandedBounds(
+                _collapsedBaseLeft,
+                _general.CardWidth,
+                _requestedDetailWidth,
+                ResolveCurrentScreenWorkArea());
+
+            _targetDetailWidth = res.DetailWidth;
+            _expandedWindowLeft = res.ExpandedLeft;
+            _expandedToLeft = res.ExpandsToLeft;
+            _isExpandingTarget = res.DetailWidth > 0.5;
+
+            if (!_isExpandingTarget)
+            {
+                SnapHorizontalCollapsed();
+                return;
+            }
+
+            if (!canAnimate)
+            {
+                _horizontalMorphActive = false;
+                _hwndWidenedForMorph = false;
+                _springExpand.SnapTo(1.0);
+                _currentVisibleCardWidth = res.ExpandedWidth;
+                ResetCardBorderMorphOverrides();
+                OnHorizontalMorphProgress(1.0, res.ExpandsToLeft, _general.CardWidth, res.DetailWidth);
+                ApplyWindowBoundsAtomic(res.ExpandedLeft, res.ExpandedWidth);
+                _backdropService?.Invalidate();
+                SyncShaderUniforms();
+                UpdateLensBackdropViewbox();
+                return;
+            }
+
+            var currentP = Math.Clamp(_springExpand.Value, 0.0, 1.0);
+            var startVisW = _general.CardWidth + _targetDetailWidth * currentP;
+            _currentVisibleCardWidth = startVisW;
+
+            if (usePreallocatedCanvas && CardBorderElement is { } border)
+            {
+                border.HorizontalAlignment = _expandedToLeft ? System.Windows.HorizontalAlignment.Right : System.Windows.HorizontalAlignment.Left;
+                border.Width = startVisW;
+                OnHorizontalMorphProgress(currentP, _expandedToLeft, _general.CardWidth, _targetDetailWidth);
+
+                if (!_hwndWidenedForMorph || Math.Abs(Width - res.ExpandedWidth) > 0.5 || Math.Abs(Left - res.ExpandedLeft) > 0.5)
+                {
+                    _hwndWidenedForMorph = true;
+                    ApplyWindowBoundsAtomic(res.ExpandedLeft, res.ExpandedWidth);
+                }
+            }
+            else
+            {
+                _hwndWidenedForMorph = false;
+                ResetCardBorderMorphOverrides();
+                OnHorizontalMorphProgress(currentP, _expandedToLeft, _general.CardWidth, _targetDetailWidth);
+            }
+
+            _springExpand.Target = 1.0;
+            _horizontalMorphActive = true;
+            _backdropService?.Invalidate();
+            SyncShaderUniforms();
+            UpdateLensBackdropViewbox();
+            EnsureSpringLoopRunning();
+            return;
+        }
+
+        // Collapsing
+        if (!_isExpandingTarget && !_horizontalMorphActive && !_hwndWidenedForMorph && _springExpand.Value <= 0.001)
+        {
+            OnHorizontalMorphProgress(0.0, false, _general.CardWidth, 0);
+            return;
+        }
+
+        _isExpandingTarget = false;
+
+        if (!canAnimate || _targetDetailWidth <= 0.5)
+        {
+            SnapHorizontalCollapsed();
+            return;
+        }
+
+        var currentCollapseP = Math.Clamp(_springExpand.Value, 0.0, 1.0);
+        var currentCollapseW = _general.CardWidth + _targetDetailWidth * currentCollapseP;
+        _currentVisibleCardWidth = currentCollapseW;
+
+        if (usePreallocatedCanvas && CardBorderElement is { } collapseBorder)
+        {
+            collapseBorder.HorizontalAlignment = _expandedToLeft ? System.Windows.HorizontalAlignment.Right : System.Windows.HorizontalAlignment.Left;
+            collapseBorder.Width = currentCollapseW;
+            _hwndWidenedForMorph = true;
+        }
+        else
+        {
+            _hwndWidenedForMorph = false;
+            ResetCardBorderMorphOverrides();
+        }
+
+        _springExpand.Target = 0.0;
+        _horizontalMorphActive = true;
+        _backdropService?.Invalidate();
+        EnsureSpringLoopRunning();
+    }
+
+    private void SnapHorizontalCollapsed()
+    {
+        var rawBaseLeft = _hasCollapsedBaseLeft
+            ? _collapsedBaseLeft
+            : (_expandedToLeft ? Left + _targetDetailWidth : Left);
+        var (screens, primary) = GetScreenWorkAreasDip();
+        var height = ActualHeight > 1 ? ActualHeight : (_lastVisibleHeight > 1 ? _lastVisibleHeight : 140);
+        var (clampedBaseLeft, _) = WindowBoundsClamper.Clamp(rawBaseLeft, Top, _general.CardWidth, height, screens, primary);
+
+        _horizontalMorphActive = false;
+        _isExpandingTarget = false;
+        _hwndWidenedForMorph = false;
+        _springExpand.SnapTo(0.0);
+        _targetDetailWidth = 0;
+        _requestedDetailWidth = 0;
+        _currentVisibleCardWidth = 0;
+        _expandedToLeft = false;
+        _collapsedBaseLeft = clampedBaseLeft;
+        _hasCollapsedBaseLeft = true;
+
+        ResetCardBorderMorphOverrides();
+        OnHorizontalMorphProgress(0.0, false, _general.CardWidth, 0);
+        ApplyWindowBoundsAtomic(clampedBaseLeft, _general.CardWidth);
+
+        _backdropService?.Invalidate();
+        SyncShaderUniforms();
+        UpdateLensBackdropViewbox();
+    }
+
+    private void StepHorizontalMorph(double dt)
+    {
+        if (!_horizontalMorphActive) return;
+
+        var stiffness = _isExpandingTarget ? 220.0 : 270.0;
+        var damping = _isExpandingTarget ? 28.5 : 32.0;
+        _springExpand.Step(dt, stiffness: stiffness, damping: damping);
+
+        var p = Math.Clamp(_springExpand.Value, 0.0, 1.0);
+        var visW = _general.CardWidth + _targetDetailWidth * p;
+        _currentVisibleCardWidth = visW;
+
+        if (_hwndWidenedForMorph && CardBorderElement is { } border)
+        {
+            border.Width = visW;
+        }
+        else
+        {
+            var curLeft = _expandedToLeft
+                ? _collapsedBaseLeft - _targetDetailWidth * p
+                : _collapsedBaseLeft;
+            ApplyWindowBoundsAtomic(curLeft, visW);
+        }
+
+        OnHorizontalMorphProgress(p, _expandedToLeft, _general.CardWidth, _targetDetailWidth);
+        UpdateLensBackdropViewbox();
+        if (!IsGpuLensActive())
+        {
+            SyncShaderUniforms();
+        }
+
+        if (_springExpand.IsAtRest(epsilon: 0.002))
+        {
+            var wasWidened = _hwndWidenedForMorph;
+            _horizontalMorphActive = false;
+            if (_isExpandingTarget)
+            {
+                var fullW = _general.CardWidth + _targetDetailWidth;
+                _springExpand.SnapTo(1.0);
+                _currentVisibleCardWidth = fullW;
+                _hwndWidenedForMorph = false;
+                ResetCardBorderMorphOverrides();
+                OnHorizontalMorphProgress(1.0, _expandedToLeft, _general.CardWidth, _targetDetailWidth);
+                if (!wasWidened || Math.Abs(Left - _expandedWindowLeft) > 0.5 || Math.Abs(Width - fullW) > 0.5)
+                {
+                    ApplyWindowBoundsAtomic(_expandedWindowLeft, fullW);
+                }
+                _backdropService?.Invalidate();
+                SyncShaderUniforms();
+                UpdateLensBackdropViewbox();
+            }
+            else
+            {
+                SnapHorizontalCollapsed();
+            }
+        }
+    }
+
+    private void ResetCardBorderMorphOverrides()
+    {
+        if (CardBorderElement is { } border)
+        {
+            border.Width = double.NaN;
+            border.HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch;
+        }
+    }
+
+    private void ApplyWindowBoundsAtomic(double targetLeft, double targetWidth)
+    {
+        MinWidth = Math.Min(MinWidth > 0 ? MinWidth : _general.CardWidth, targetWidth);
+        MaxWidth = Math.Max(MaxWidth > 0 ? MaxWidth : _general.CardWidth, targetWidth);
+
+        if (_hwnd != IntPtr.Zero && PresentationSource.FromVisual(this)?.CompositionTarget is { } target)
+        {
+            var m = target.TransformToDevice;
+            var tl = m.Transform(new System.Windows.Point(targetLeft, Top));
+            var pxW = Math.Max(1, (int)Math.Round(targetWidth * m.M11));
+            var pxH = Math.Max(1, (int)Math.Round(Math.Max(1.0, ActualHeight > 1 ? ActualHeight : (_lastVisibleHeight > 1 ? _lastVisibleHeight : 140.0)) * m.M22));
+            DesktopWindowHost.SetWindowBounds(_hwnd, (int)Math.Round(tl.X), (int)Math.Round(tl.Y), pxW, pxH);
+        }
+
+        Left = targetLeft;
+        Width = targetWidth;
+        MinWidth = targetWidth;
+        MaxWidth = targetWidth;
+    }
+
+    private (double ScreenLeft, double Width, double Height) GetVisualCardBoundsDip()
+    {
+        var height = ActualHeight > 1 ? ActualHeight : (_lastVisibleHeight > 1 ? _lastVisibleHeight : 120.0);
+
+        if (_hwndWidenedForMorph && _currentVisibleCardWidth > 1.0)
+        {
+            var winW = ActualWidth > 1 ? ActualWidth : Width;
+            var cardW = Math.Clamp(_currentVisibleCardWidth, _general.CardWidth, Math.Max(_general.CardWidth, winW));
+            var cardLeft = _expandedToLeft
+                ? Left + Math.Max(0.0, winW - cardW)
+                : Left;
+            return (cardLeft, cardW, height);
+        }
+
+        var settledW = ActualWidth > 1 ? ActualWidth : Width;
+        return (Left, settledW, height);
+    }
+
+    private ScreenRect ResolveCurrentScreenWorkArea()
+    {
+        var (screens, primary) = GetScreenWorkAreasDip();
+        var height = ActualHeight > 1 ? ActualHeight : (_lastVisibleHeight > 1 ? _lastVisibleHeight : 140);
+        var cx = AnchorLeft + _general.CardWidth / 2.0;
+        var cy = Top + height / 2.0;
+
+        foreach (var screen in screens)
+        {
+            if (cx >= screen.Left && cx <= screen.Right && cy >= screen.Top && cy <= screen.Bottom)
+            {
+                return screen;
+            }
+        }
+
+        return primary;
+    }
+
     public void SetAutoHidden(bool hidden)
     {
         if (_isAutoHidden == hidden)
@@ -215,12 +610,19 @@ public abstract class WidgetWindowBase : Window
 
         if (hidden)
         {
+            if (_activeColumnLeftTarget is double left && _activeTopAnimTarget is double top)
+            {
+                MoveClamped(left, top);
+            }
+
             if (ActualHeight > 20)
             {
                 _lastVisibleHeight = ActualHeight;
             }
 
             _isAutoHidden = true;
+            _opacityAnimGeneration++;
+            if (_lensBackdropBrush is not null) _lensBackdropBrush.ImageSource = null;
             BeginAnimation(OpacityProperty, null);
             Opacity = 0;
             IsHitTestVisible = false;
@@ -272,6 +674,7 @@ public abstract class WidgetWindowBase : Window
         UpdateLensVisualMode();
         UpdateLensBackdropViewbox();
 
+        var opacityGen = ++_opacityAnimGeneration;
         var fromOpacity = Opacity;
         Opacity = 1.0;
         var fade = new DoubleAnimation(fromOpacity, 1.0, TimeSpan.FromMilliseconds(180))
@@ -281,7 +684,7 @@ public abstract class WidgetWindowBase : Window
         };
         fade.Completed += (_, _) =>
         {
-            if (!_isAutoHidden)
+            if (!_isAutoHidden && _opacityAnimGeneration == opacityGen)
             {
                 Opacity = 1.0;
             }
@@ -289,10 +692,12 @@ public abstract class WidgetWindowBase : Window
         BeginAnimation(OpacityProperty, fade);
     }
 
+    protected void InvalidateAutoHideOpacityAnimation() => _opacityAnimGeneration++;
+
     public WidgetRect GetCurrentRect()
     {
         var height = ActualHeight > 1 ? ActualHeight : (_lastVisibleHeight > 1 ? _lastVisibleHeight : (Height > 1 ? Height : 120));
-        return new WidgetRect(WidgetId, Left, Top, Width, height);
+        return new WidgetRect(WidgetId, AnchorLeft, Top, _general.CardWidth, height);
     }
 
     public WidgetRect GetLayoutRect(double fallbackHeight = 120)
@@ -303,20 +708,99 @@ public abstract class WidgetWindowBase : Window
             : (_lastVisibleHeight > 1
                 ? _lastVisibleHeight
                 : (ActualHeight > 1 ? ActualHeight : (Height > 1 ? Height : fallbackHeight)));
-        return new WidgetRect(WidgetId, Left, effectiveTop, Width, height);
+        return new WidgetRect(WidgetId, _activeColumnLeftTarget ?? AnchorLeft, effectiveTop, _general.CardWidth, height);
     }
 
     public void MoveClamped(double left, double top)
     {
         var (screens, primary) = GetScreenWorkAreasDip();
         var height = ActualHeight > 1 ? ActualHeight : (_lastVisibleHeight > 1 ? _lastVisibleHeight : 140);
-        var (clampedL, clampedT) = WindowBoundsClamper.Clamp(left, top, Width, height, screens, primary);
+        var (clampedL, clampedT) = WindowBoundsClamper.Clamp(left, top, _general.CardWidth, height, screens, primary);
+        StopReflowAnimations();
+
+        _collapsedBaseLeft = clampedL;
+        _hasCollapsedBaseLeft = true;
+
+        if (_isExpandingTarget || _hwndWidenedForMorph)
+        {
+            var res = HorizontalExpandLayout.ComputeExpandedBounds(
+                clampedL,
+                _general.CardWidth,
+                _requestedDetailWidth,
+                ResolveCurrentScreenWorkArea());
+            _targetDetailWidth = res.DetailWidth;
+            _expandedWindowLeft = res.ExpandedLeft;
+            _expandedToLeft = res.ExpandsToLeft;
+            var p = Math.Clamp(_springExpand.Value, 0.0, 1.0);
+            OnHorizontalMorphProgress(p, res.ExpandsToLeft, _general.CardWidth, res.DetailWidth);
+            Top = clampedT;
+            ApplyWindowBoundsAtomic(res.ExpandedLeft, res.ExpandedWidth);
+        }
+        else
+        {
+            Left = clampedL;
+            Top = clampedT;
+        }
+
+        UpdateLensBackdropViewbox();
+    }
+
+    internal void AnimateColumnMove(WidgetRect start, WidgetRect target, bool useShortApproach)
+    {
+        if (HasHorizontalExpansionVisual)
+        {
+            MoveClamped(target.Left, target.Top);
+            return;
+        }
+
+        var card = CardBorderElement;
+        var initialOpacity = Math.Min(card?.Opacity ?? 1.0, useShortApproach ? 0.55 : 1.0);
+        StopReflowAnimations();
+        var generation = _topAnimGeneration;
+        _activeColumnLeftTarget = target.Left;
+        _activeTopAnimTarget = target.Top;
+        _collapsedBaseLeft = target.Left;
+        _hasCollapsedBaseLeft = true;
+
+        static DoubleAnimation Slide(double from, double to) => new(from, to, TimeSpan.FromMilliseconds(260))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+
+        var vertical = Slide(start.Top, target.Top);
+        vertical.Completed += (_, _) =>
+        {
+            if (_topAnimGeneration != generation) return;
+            StopReflowAnimations();
+            UpdateLensBackdropViewbox();
+        };
+        BeginAnimation(LeftProperty, Slide(start.Left, target.Left));
+        BeginAnimation(TopProperty, vertical);
+        Left = target.Left;
+        Top = target.Top;
+
+        if (card is not null && initialOpacity < 1)
+        {
+            card.BeginAnimation(OpacityProperty, new DoubleAnimation(initialOpacity, 1, TimeSpan.FromMilliseconds(160))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+                FillBehavior = FillBehavior.Stop
+            });
+        }
+    }
+
+    private void StopReflowAnimations()
+    {
         _topAnimGeneration++;
+        if (_activeColumnLeftTarget.HasValue)
+        {
+            _activeColumnLeftTarget = null;
+            BeginAnimation(LeftProperty, null);
+            CardBorderElement?.BeginAnimation(OpacityProperty, null);
+        }
         _activeTopAnimTarget = null;
         BeginAnimation(TopProperty, null);
-        Left = clampedL;
-        Top = clampedT;
-        UpdateLensBackdropViewbox();
     }
 
     /// <summary>
@@ -327,6 +811,11 @@ public abstract class WidgetWindowBase : Window
     {
         if (_activeTopAnimTarget.HasValue && Math.Abs(_activeTopAnimTarget.Value - targetTop) < 0.5)
         {
+            return;
+        }
+        if (_activeColumnLeftTarget is double left)
+        {
+            MoveClamped(left, targetTop);
             return;
         }
         if (!_activeTopAnimTarget.HasValue && Math.Abs(Top - targetTop) < 0.5)
@@ -360,6 +849,7 @@ public abstract class WidgetWindowBase : Window
         _hwnd = new WindowInteropHelper(this).Handle;
         _hwndSource = HwndSource.FromHwnd(_hwnd);
         _hwndSource?.AddHook(WndProcHook);
+        _displayRegistration = DisplayPowerMonitor.Register(_hwnd);
 
         var clickThrough = _isAutoHidden || (_general.LayoutLocked && _placement.ClickThroughWhenLocked);
         DesktopWindowHost.ApplyDesktopStyle(_hwnd, clickThrough, _general.Theme != WidgetTheme.LightFrost, _general.BackdropMode);
@@ -373,7 +863,7 @@ public abstract class WidgetWindowBase : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         InstallLiquidGlassLayers();
-        UpdateEditBorder(!_general.LayoutLocked);
+        UpdateEditBorder(!_general.LayoutLocked && AllowDrag);
         UpdateLensVisualMode();
         UpdateLensBackdropViewbox();
 
@@ -512,7 +1002,7 @@ public abstract class WidgetWindowBase : Window
 
         if (IsGpuLensActive() && _lensBackdropRect is not null && _lensBackdropBrush is not null)
         {
-            _lensBackdropBrush.ImageSource = _backdropService!.CurrentSource;
+            UpdateLensBackdropViewbox();
             _lensBackdropRect.Visibility = Visibility.Visible;
             // Let the GPU HLSL shader render the entire refracted glass lens + SDF rim cleanly!
             border.Background = System.Windows.Media.Brushes.Transparent;
@@ -524,48 +1014,36 @@ public abstract class WidgetWindowBase : Window
             if (_lensBackdropRect is not null)
             {
                 _lensBackdropRect.Visibility = Visibility.Collapsed;
+                if (_lensBackdropBrush is not null) _lensBackdropBrush.ImageSource = null;
             }
             border.SetResourceReference(Border.BackgroundProperty, "CardSurfaceBrush");
             border.BorderThickness = new Thickness(1.3);
-            UpdateEditBorder(!_general.LayoutLocked);
+            UpdateEditBorder(!_general.LayoutLocked && AllowDrag);
         }
+    }
+
+    internal BackdropSample? GetBackdropSample()
+    {
+        if (_backdropService is not { HasValidBackdrop: true } source ||
+            ActualWidth < 8 || ActualHeight < 8 || !double.IsFinite(Left) || !double.IsFinite(Top)) return null;
+        var (cardLeft, cardWidth, cardHeight) = GetVisualCardBoundsDip();
+        var m = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
+        var origin = m.Transform(new System.Windows.Point(cardLeft, Top));
+        return BackdropRegionPlanner.Sample(origin.X, origin.Y, cardWidth * m.M11, cardHeight * m.M22,
+            source.OriginX, source.OriginY, source.PixelWidth, source.PixelHeight);
     }
 
     private void UpdateLensBackdropViewbox()
     {
-        if (!IsGpuLensActive() || _lensBackdropBrush is null || _backdropService is null) return;
-        if (ActualWidth < 8 || ActualHeight < 8) return;
+        if (!IsGpuLensActive() || _lensBackdropBrush is null || _backdropService is null ||
+            IsOccluded || _isAutoHidden || GetBackdropSample() is not { } sample) return;
+        _backdropService.Bind(_lensBackdropBrush, sample);
 
-        var source = PresentationSource.FromVisual(this);
-        var toDevice = source?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
-
-        var topLeftPx = toDevice.Transform(new System.Windows.Point(Left, Top));
-        var sizePx = toDevice.Transform(new System.Windows.Point(Left + ActualWidth, Top + ActualHeight));
-        var cardW = Math.Max(1.0, sizePx.X - topLeftPx.X);
-        var cardH = Math.Max(1.0, sizePx.Y - topLeftPx.Y);
-
-        var pad = BackdropPadPixels;
-        var bx = _backdropService.OriginX;
-        var by = _backdropService.OriginY;
-        var bw = Math.Max(1.0, _backdropService.PixelWidth);
-        var bh = Math.Max(1.0, _backdropService.PixelHeight);
-
-        var vx = (topLeftPx.X - pad - bx) / bw;
-        var vy = (topLeftPx.Y - pad - by) / bh;
-        var vw = (cardW + 2.0 * pad) / bw;
-        var vh = (cardH + 2.0 * pad) / bh;
-
-        // Clamp safely inside [0,1]
-        vx = Math.Clamp(vx, 0.0, 0.99);
-        vy = Math.Clamp(vy, 0.0, 0.99);
-        vw = Math.Clamp(vw, 0.01, 1.0 - vx);
-        vh = Math.Clamp(vh, 0.01, 1.0 - vy);
-
-        _lensBackdropBrush.Viewbox = new Rect(vx, vy, vw, vh);
-
-        _marginNormX = Math.Clamp(pad / (cardW + 2.0 * pad), 0.02, 0.25);
-        _marginNormY = Math.Clamp(pad / (cardH + 2.0 * pad), 0.02, 0.25);
-
+        var (_, cardWidth, cardHeight) = GetVisualCardBoundsDip();
+        var m = PresentationSource.FromVisual(this)?.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
+        const double pad = BackdropRegionPlanner.Padding;
+        _marginNormX = Math.Clamp(pad / (cardWidth * m.M11 + 2 * pad), 0.02, 0.25);
+        _marginNormY = Math.Clamp(pad / (cardHeight * m.M22 + 2 * pad), 0.02, 0.25);
         SyncShaderUniforms();
     }
 
@@ -573,9 +1051,11 @@ public abstract class WidgetWindowBase : Window
     {
         if (_lensEffect is null) return;
 
-        var w = Math.Max(16.0, ActualWidth > 1 ? ActualWidth : Width);
-        var h = Math.Max(16.0, ActualHeight > 1 ? ActualHeight : 120);
-        _lensEffect.CardGeom = new Point4D(w, h, 20.0, 22.0);
+        var (_, cardWidth, cardHeight) = GetVisualCardBoundsDip();
+        var w = Math.Max(16.0, cardWidth);
+        var h = Math.Max(16.0, cardHeight);
+        // 24px Apple HIG concentric outer corner radius with 24px curved optical bevel.
+        _lensEffect.CardGeom = new Point4D(w, h, 24.0, 24.0);
 
         _lensEffect.PointerState = new Point4D(
             Math.Clamp(_springMouseX.Value, 0.0, 1.0),
@@ -595,7 +1075,7 @@ public abstract class WidgetWindowBase : Window
         var g = _ambientGlowColor?.G / 255.0 ?? 0.0;
         var b = _ambientGlowColor?.B / 255.0 ?? 0.0;
         var ambStrength = _ambientGlowColor.HasValue ? 1.0 : 0.0;
-        var isEdit = _general.LayoutLocked ? 0.0 : 1.0;
+        var isEdit = (!_general.LayoutLocked && AllowDrag) ? 1.0 : 0.0;
 
         _lensEffect.MarginAndGlowA = new Point4D(_marginNormX, _marginNormY, r, g);
         _lensEffect.GlowAndState = new Point4D(b, ambStrength, isEdit, 0.0);
@@ -619,6 +1099,8 @@ public abstract class WidgetWindowBase : Window
         var now = Stopwatch.GetTimestamp();
         var dt = (double)(now - _lastSpringTick) / Stopwatch.Frequency;
         _lastSpringTick = now;
+
+        StepHorizontalMorph(dt);
 
         _springMouseX.Step(dt, stiffness: 190, damping: 18);
         _springMouseY.Step(dt, stiffness: 190, damping: 18);
@@ -660,7 +1142,8 @@ public abstract class WidgetWindowBase : Window
             _hoverRimLight.Opacity = op;
         }
 
-        if (_springMouseX.IsAtRest() && _springMouseY.IsAtRest() &&
+        if (!_horizontalMorphActive &&
+            _springMouseX.IsAtRest() && _springMouseY.IsAtRest() &&
             _springHover.IsAtRest() && _springPress.IsAtRest() &&
             _springScale.IsAtRest() && _springPullX.IsAtRest() && _springPullY.IsAtRest())
         {
@@ -671,6 +1154,7 @@ public abstract class WidgetWindowBase : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        if (_displayRegistration != IntPtr.Zero) DisplayPowerMonitor.Unregister(_displayRegistration);
         if (_springLoopActive)
         {
             CompositionTarget.Rendering -= OnSpringFrame;
@@ -701,17 +1185,21 @@ public abstract class WidgetWindowBase : Window
         {
             DeviceHardwareChanged?.Invoke();
         }
+        else if (DisplayPowerMonitor.GetDisplayOff(msg, wParam, lParam) is bool off)
+        {
+            DisplayOffChanged?.Invoke(off);
+        }
 
         return IntPtr.Zero;
     }
 
     private void OnCardMouseEnter(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        var (nx, ny) = NormalizePointer(e.GetPosition(this));
+        var (nx, ny) = NormalizePointer(e);
         _springMouseX.SnapTo(nx);
         _springMouseY.SnapTo(ny);
         _springHover.Target = 1.0;
-        _springScale.Target = 1.012;
+        _springScale.Target = 1.008;
         UpdateElasticPull(nx, ny);
         EnsureSpringLoopRunning();
         OnHoverStateChanged(true);
@@ -736,14 +1224,14 @@ public abstract class WidgetWindowBase : Window
             return;
         }
 
-        if (_general.LayoutLocked)
+        if (_general.LayoutLocked || !AllowDrag)
         {
-            if (HasClickAction)
+            if (_general.LayoutLocked && HasClickAction)
             {
                 _isPointerDownForClick = true;
                 _dragStartScreenDip = GetCursorScreenDip(e);
                 _springPress.Target = 1.0;
-                _springScale.Target = 0.974;
+                _springScale.Target = 0.982;
                 EnsureSpringLoopRunning();
                 CaptureMouse();
                 e.Handled = true;
@@ -751,10 +1239,17 @@ public abstract class WidgetWindowBase : Window
             return;
         }
 
+        OnBeforeDragStart();
         _isDragging = true;
         _dragStartScreenDip = GetCursorScreenDip(e);
         _dragStartLeft = Left;
         _dragStartTop = Top;
+        if (_activeTopAnimTarget.HasValue)
+        {
+            StopReflowAnimations();
+            Left = _dragStartLeft;
+            Top = _dragStartTop;
+        }
         _springPullX.Target = 0.0;
         _springPullY.Target = 0.0;
         _springScale.Target = 1.015;
@@ -766,7 +1261,7 @@ public abstract class WidgetWindowBase : Window
 
     private void OnCardMouseMove(object sender, System.Windows.Input.MouseEventArgs e)
     {
-        var (nx, ny) = NormalizePointer(e.GetPosition(this));
+        var (nx, ny) = NormalizePointer(e);
         _springMouseX.Target = nx;
         _springMouseY.Target = ny;
         if (!_isDragging)
@@ -788,9 +1283,6 @@ public abstract class WidgetWindowBase : Window
 
         var (screens, primary) = GetScreenWorkAreasDip();
         var (clampedL, clampedT) = WindowBoundsClamper.Clamp(snapped.Left, snapped.Top, Width, height, screens, primary);
-        _topAnimGeneration++;
-        _activeTopAnimTarget = null;
-        BeginAnimation(TopProperty, null);
         Left = clampedL;
         Top = clampedT;
         UpdateLensBackdropViewbox();
@@ -803,7 +1295,7 @@ public abstract class WidgetWindowBase : Window
             _isPointerDownForClick = false;
             ReleaseMouseCapture();
             _springPress.Target = 0.0;
-            _springScale.Target = IsMouseOver ? 1.012 : 1.0;
+            _springScale.Target = IsMouseOver ? 1.008 : 1.0;
             EnsureSpringLoopRunning();
 
             var current = GetCursorScreenDip(e);
@@ -824,7 +1316,7 @@ public abstract class WidgetWindowBase : Window
 
         _isDragging = false;
         ReleaseMouseCapture();
-        _springScale.Target = IsMouseOver ? 1.012 : 1.0;
+        _springScale.Target = IsMouseOver ? 1.008 : 1.0;
         EnsureSpringLoopRunning();
         ApplyCurrentBackdrop(isDragging: false);
         if (_hwnd != IntPtr.Zero)
@@ -832,6 +1324,8 @@ public abstract class WidgetWindowBase : Window
             DesktopWindowHost.SendToBottom(_hwnd);
         }
 
+        _collapsedBaseLeft = Left;
+        _hasCollapsedBaseLeft = true;
         PositionCommitted?.Invoke(WidgetId, Math.Round(Left), Math.Round(Top));
         e.Handled = true;
     }
@@ -850,18 +1344,66 @@ public abstract class WidgetWindowBase : Window
         }
     }
 
-    private (double Nx, double Ny) NormalizePointer(System.Windows.Point localPos)
+    private (double Nx, double Ny) NormalizePointer(System.Windows.Input.MouseEventArgs e)
     {
+        if (CardBorderElement is { ActualWidth: > 1, ActualHeight: > 1 } card)
+        {
+            var localPos = e.GetPosition(card);
+            return (Math.Clamp(localPos.X / card.ActualWidth, 0.0, 1.0), Math.Clamp(localPos.Y / card.ActualHeight, 0.0, 1.0));
+        }
+
+        var winPos = e.GetPosition(this);
         var w = Math.Max(1.0, ActualWidth);
         var h = Math.Max(1.0, ActualHeight);
-        return (Math.Clamp(localPos.X / w, 0.0, 1.0), Math.Clamp(localPos.Y / h, 0.0, 1.0));
+        return (Math.Clamp(winPos.X / w, 0.0, 1.0), Math.Clamp(winPos.Y / h, 0.0, 1.0));
     }
 
     private void UpdateElasticPull(double nx, double ny)
     {
-        // Subtle Apple Liquid Glass magnetic elasticity toward cursor (±3px).
-        _springPullX.Target = (nx - 0.5) * 5.0;
-        _springPullY.Target = (ny - 0.5) * 4.0;
+        // Restrained Apple Liquid Glass magnetic parallax (±2px) — weighty and calm, never jittery.
+        _springPullX.Target = (nx - 0.5) * 4.0;
+        _springPullY.Target = (ny - 0.5) * 3.0;
+    }
+
+    /// <summary>
+    /// Smooth Apple-style progressive disclosure animation for expandable drawers/details panels.
+    /// Uses RenderTransform + Opacity so SizeToContent computes final height once (zero layout thrash).
+    /// </summary>
+    protected internal static void AnimateDisclosureReveal(UIElement element)
+    {
+        var translate = new TranslateTransform(0, -6);
+        element.RenderTransform = translate;
+        element.Opacity = 0;
+
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(210))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        fade.Completed += (_, _) => element.Opacity = 1;
+        element.Opacity = 1;
+        element.BeginAnimation(OpacityProperty, fade);
+
+        var slide = new DoubleAnimation(-6, 0, TimeSpan.FromMilliseconds(220))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        slide.Completed += (_, _) => translate.Y = 0;
+        translate.Y = 0;
+        translate.BeginAnimation(TranslateTransform.YProperty, slide);
+    }
+
+    protected static void AnimateChevronRotation(RotateTransform rotateTransform, double targetAngle)
+    {
+        var anim = new DoubleAnimation(rotateTransform.Angle, targetAngle, TimeSpan.FromMilliseconds(210))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        anim.Completed += (_, _) => rotateTransform.Angle = targetAngle;
+        rotateTransform.Angle = targetAngle;
+        rotateTransform.BeginAnimation(RotateTransform.AngleProperty, anim);
     }
 
     private void UpdateEditBorder(bool isEditMode)
@@ -924,7 +1466,8 @@ public abstract class WidgetWindowBase : Window
     {
         while (current is not null)
         {
-            if (current is System.Windows.Controls.Primitives.ButtonBase or
+            if (current is System.Windows.Documents.Hyperlink or
+                System.Windows.Controls.Primitives.ButtonBase or
                 System.Windows.Controls.Slider or
                 System.Windows.Controls.Primitives.Thumb or
                 System.Windows.Controls.Primitives.ScrollBar)
@@ -935,7 +1478,12 @@ public abstract class WidgetWindowBase : Window
             {
                 return true;
             }
-            current = VisualTreeHelper.GetParent(current);
+            current = current switch
+            {
+                FrameworkContentElement content => content.Parent ?? ContentOperations.GetParent(content),
+                ContentElement content => ContentOperations.GetParent(content),
+                _ => VisualTreeHelper.GetParent(current)
+            };
         }
         return false;
     }

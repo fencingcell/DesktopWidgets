@@ -40,4 +40,22 @@ public sealed class AdaptivePollingSchedulerTests
 
         Assert.Equal(expected, actual);
     }
+
+    [Fact]
+    public void PauseReasonsComposeAndResumeOnce()
+    {
+        var scheduler = new AdaptivePollingScheduler();
+        var events = new List<bool>();
+        scheduler.PauseStateChanged += (_, paused) => events.Add(paused);
+        scheduler.SetSessionLocked(true);
+        scheduler.SetDisplayOff(true);
+        scheduler.SetDisplayOff(true);
+        scheduler.UpdateFullscreenState(true);
+        scheduler.SetSessionLocked(false);
+        scheduler.SetPauseInFullscreen(false);
+        Assert.True(scheduler.IsPaused);
+        scheduler.SetDisplayOff(false);
+        Assert.False(scheduler.IsPaused);
+        Assert.Equal([true, false], events);
+    }
 }

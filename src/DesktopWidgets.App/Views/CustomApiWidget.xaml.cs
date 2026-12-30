@@ -7,6 +7,13 @@ namespace DesktopWidgets.App.Views;
 
 public partial class CustomApiWidget : WidgetWindowBase
 {
+    public sealed class FieldRowViewModel
+    {
+        public string Label { get; init; } = string.Empty;
+        public string FormattedValue { get; init; } = string.Empty;
+        public Visibility DividerVisibility { get; init; } = Visibility.Collapsed;
+    }
+
     private AppLanguage _language = AppLanguage.ZhCN;
     private CustomApiSnapshot? _lastSnapshot;
 
@@ -38,6 +45,14 @@ public partial class CustomApiWidget : WidgetWindowBase
         StaleDot.ToolTip = string.IsNullOrWhiteSpace(snapshot.LastError)
             ? s.ApiStaleTooltip
             : string.Format(s.ApiErrorTooltipFormat, snapshot.LastError);
-        FieldsList.ItemsSource = snapshot.Values;
+
+        FieldsList.ItemsSource = snapshot.Values
+            .Select((v, idx) => new FieldRowViewModel
+            {
+                Label = v.Label,
+                FormattedValue = v.FormattedValue,
+                DividerVisibility = idx == 0 ? Visibility.Collapsed : Visibility.Visible
+            })
+            .ToList();
     }
 }

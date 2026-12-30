@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using WpfColor = System.Windows.Media.Color;
 using WpfUserControl = System.Windows.Controls.UserControl;
 
@@ -44,14 +45,11 @@ public partial class LiquidVolumeSlider : WpfUserControl
         set
         {
             _compact = value;
-            TrackHost.Height = value ? 16 : 20;
-            TrackBorder.Height = value ? 4 : 5;
-            TrackBorder.CornerRadius = new CornerRadius(value ? 2 : 2.5);
-            FillBorder.Height = value ? 4 : 5;
-            FillBorder.CornerRadius = new CornerRadius(value ? 2 : 2.5);
-            ThumbBead.Width = value ? 9.5 : 11;
-            ThumbBead.Height = value ? 9.5 : 11;
-            ThumbBead.CornerRadius = new CornerRadius(value ? 4.75 : 5.5);
+            TrackHost.Height = value ? 18 : 22;
+            ApplyTrackThickness(highlighted: IsMouseOver || _isDragging);
+            ThumbBead.Width = value ? 10 : 12;
+            ThumbBead.Height = value ? 10 : 12;
+            ThumbBead.CornerRadius = new CornerRadius(value ? 5 : 6);
             UpdateVisuals();
         }
     }
@@ -63,15 +61,15 @@ public partial class LiquidVolumeSlider : WpfUserControl
     {
         InitializeComponent();
         SizeChanged += (_, _) => UpdateVisuals();
-        MouseEnter += (_, _) => UpdateThumbHover(true);
-        MouseLeave += (_, _) => UpdateThumbHover(false);
+        MouseEnter += (_, _) => UpdateInteractionVisuals(true);
+        MouseLeave += (_, _) => UpdateInteractionVisuals(false);
         MouseLeftButtonDown += OnSliderMouseDown;
         MouseMove += OnSliderMouseMove;
         MouseLeftButtonUp += OnSliderMouseUp;
         LostMouseCapture += (_, _) =>
         {
             _isDragging = false;
-            UpdateThumbHover(IsMouseOver);
+            UpdateInteractionVisuals(IsMouseOver);
         };
         PreviewMouseWheel += OnSliderPreviewWheel;
     }
@@ -80,7 +78,7 @@ public partial class LiquidVolumeSlider : WpfUserControl
     {
         _isDragging = true;
         CaptureMouse();
-        UpdateThumbHover(true);
+        UpdateInteractionVisuals(true);
         ApplyPointerX(e.GetPosition(TrackHost).X);
         e.Handled = true;
     }
@@ -97,7 +95,7 @@ public partial class LiquidVolumeSlider : WpfUserControl
         if (!_isDragging) return;
         _isDragging = false;
         ReleaseMouseCapture();
-        UpdateThumbHover(IsMouseOver);
+        UpdateInteractionVisuals(IsMouseOver);
         e.Handled = true;
     }
 
@@ -119,9 +117,44 @@ public partial class LiquidVolumeSlider : WpfUserControl
         }
     }
 
-    private void UpdateThumbHover(bool highlighted)
+    private void UpdateInteractionVisuals(bool highlighted)
     {
-        ThumbBead.Opacity = _isMuted ? 0.50 : (highlighted || _isDragging ? 1.0 : 0.85);
+        var active = highlighted || _isDragging;
+        ApplyTrackThickness(active);
+
+        var targetScale = _isDragging ? 1.18 : (highlighted ? 1.10 : 1.0);
+        AnimateThumbScale(targetScale);
+        ThumbBead.Opacity = _isMuted ? 0.50 : (active ? 1.0 : 0.86);
+    }
+
+    private void ApplyTrackThickness(bool highlighted)
+    {
+        var h = _compact
+            ? (highlighted ? 5.5 : 4.0)
+            : (highlighted ? 7.0 : 5.0);
+        var r = h / 2.0;
+        TrackBorder.Height = h;
+        TrackBorder.CornerRadius = new CornerRadius(r);
+        FillBorder.Height = h;
+        FillBorder.CornerRadius = new CornerRadius(r);
+    }
+
+    private void AnimateThumbScale(double target)
+    {
+        var anim = new DoubleAnimation(ThumbScale.ScaleX, target, TimeSpan.FromMilliseconds(140))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        anim.Completed += (_, _) =>
+        {
+            ThumbScale.ScaleX = target;
+            ThumbScale.ScaleY = target;
+        };
+        ThumbScale.ScaleX = target;
+        ThumbScale.ScaleY = target;
+        ThumbScale.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
+        ThumbScale.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
     }
 
     private void UpdateVisuals()
@@ -146,7 +179,7 @@ public partial class LiquidVolumeSlider : WpfUserControl
         else
         {
             FillBorder.Opacity = 1.0;
-            ThumbBead.Opacity = IsMouseOver || _isDragging ? 1.0 : 0.85;
+            ThumbBead.Opacity = IsMouseOver || _isDragging ? 1.0 : 0.86;
             ThumbBead.SetResourceReference(BorderBrushProperty, "AccentBrush");
         }
     }

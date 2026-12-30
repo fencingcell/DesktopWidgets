@@ -4,70 +4,6 @@
                         xmlns:local="clr-namespace:DesktopWidgets.App.Views"
                         Title="CalendarWidget">
     <local:WidgetWindowBase.Resources>
-        <!-- Slim smoked scrollbar matching AudioWidget -->
-        <Style x:Key="SlimCalendarScrollBarStyle" TargetType="ScrollBar">
-            <Setter Property="Width" Value="5" />
-            <Setter Property="MinWidth" Value="5" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ScrollBar">
-                        <Grid Background="Transparent" Margin="0,2">
-                            <Track x:Name="PART_Track" IsDirectionReversed="True">
-                                <Track.DecreaseRepeatButton>
-                                    <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False" />
-                                </Track.DecreaseRepeatButton>
-                                <Track.Thumb>
-                                    <Thumb>
-                                        <Thumb.Template>
-                                            <ControlTemplate TargetType="Thumb">
-                                                <Border CornerRadius="2.5" Background="#48FFFFFF" />
-                                            </ControlTemplate>
-                                        </Thumb.Template>
-                                    </Thumb>
-                                </Track.Thumb>
-                                <Track.IncreaseRepeatButton>
-                                    <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False" />
-                                </Track.IncreaseRepeatButton>
-                            </Track>
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Compact 22x22 header ghost icon button -->
-        <Style x:Key="CalendarHeaderIconButtonStyle" TargetType="Button">
-            <Setter Property="Width" Value="22" />
-            <Setter Property="Height" Value="22" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="local:WidgetWindowBase.IsInteractiveControl" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd"
-                                CornerRadius="11"
-                                Background="{TemplateBinding Background}"
-                                SnapsToDevicePixels="True">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonPressedBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
         <!-- Month navigation chevron / Today pill button -->
         <Style x:Key="CalendarNavPillButtonStyle" TargetType="Button">
             <Setter Property="Height" Value="20" />
@@ -87,6 +23,7 @@
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
                                 Padding="{TemplateBinding Padding}"
+                                RenderTransformOrigin="0.5,0.5"
                                 SnapsToDevicePixels="True">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
@@ -96,6 +33,11 @@
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonPressedBrush}" />
+                                <Setter TargetName="Bd" Property="RenderTransform">
+                                    <Setter.Value>
+                                        <ScaleTransform ScaleX="0.92" ScaleY="0.92" />
+                                    </Setter.Value>
+                                </Setter>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -138,78 +80,12 @@
             </Setter>
         </Style>
 
-        <!-- Agenda event header button -->
-        <Style x:Key="AgendaEventButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="6,5" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="local:WidgetWindowBase.IsInteractiveControl" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd"
-                                CornerRadius="7"
-                                Background="{TemplateBinding Background}"
-                                Padding="{TemplateBinding Padding}"
-                                SnapsToDevicePixels="True">
-                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonPressedBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Subtle capsule action button (Settings CTA / Show more / ActionUrl) -->
-        <Style x:Key="CalendarActionPillButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="{DynamicResource GlassButtonBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource GlassButtonBorderBrush}" />
-            <Setter Property="BorderThickness" Value="0.8" />
-            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
-            <Setter Property="Padding" Value="10,4" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="local:WidgetWindowBase.IsInteractiveControl" Value="True" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd"
-                                CornerRadius="9"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                Padding="{TemplateBinding Padding}"
-                                SnapsToDevicePixels="True">
-                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonPressedBrush}" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+        <!-- Subtle capsule action button (Settings CTA / ActionUrl) -->
     </local:WidgetWindowBase.Resources>
 
     <Border x:Name="CardRootBorder" Style="{StaticResource CardRootBorderStyle}">
         <Grid>
-            <!-- Imminent event ambient glow inside the glass (WPF fallback + subtle optical reinforcement) -->
+            <!-- Imminent event ambient glow inside the glass -->
             <Border x:Name="AmbientGlowOverlay"
                     CornerRadius="{DynamicResource CardInnerCornerRadius}"
                     IsHitTestVisible="False"
@@ -223,20 +99,21 @@
             <!-- Top luminous caustic edge lip -->
             <Border VerticalAlignment="Top"
                     Height="1"
-                    Margin="16,0"
+                    Margin="18,0"
                     Background="{DynamicResource TopCausticBrush}"
                     IsHitTestVisible="False" />
 
-            <StackPanel Margin="0,0,0,12">
+            <!-- Clean single-column Apple HIG concentric layout (12px uniform margin) -->
+            <StackPanel Margin="{StaticResource WidgetContentMargin}">
                 <!-- Outer Header Row -->
-                <Grid Margin="14,12,14,8">
+                <Grid Margin="{StaticResource WidgetActionHeaderMargin}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
                     <!-- Left: today date + optional lunar date -->
-                    <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,6,0">
+                    <Grid Grid.Column="0" VerticalAlignment="Center" Margin="0,0,4,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -255,7 +132,7 @@
                                    Grid.Column="1"
                                    Text=""
                                    FontSize="10.5"
-                                   Margin="6,0,0,0"
+                                   Margin="4,0,0,0"
                                    TextTrimming="CharacterEllipsis"
                                    Style="{StaticResource TabularBodyTextStyle}"
                                    Foreground="{DynamicResource MutedTextBrush}"
@@ -263,12 +140,11 @@
                                    Visibility="Collapsed" />
                     </Grid>
 
-                    <!-- Right: 3 compact 22x22 ghost icon buttons -->
+                    <!-- Refresh and view controls -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <!-- 1) Refresh -->
                         <Button x:Name="RefreshButton"
-                                Style="{StaticResource CalendarHeaderIconButtonStyle}"
-                                Margin="0,0,2,0"
+                                Style="{StaticResource GhostIconButtonStyle}"
+                                Margin="0,0,4,0"
                                 Click="OnRefreshClick">
                             <Path x:Name="RefreshIconPath"
                                   Width="11.5"
@@ -287,10 +163,9 @@
                             </Path>
                         </Button>
 
-                        <!-- 2) Switch Mode (MinimalMonth <-> CompactAgenda) -->
                         <Button x:Name="SwitchModeButton"
-                                Style="{StaticResource CalendarHeaderIconButtonStyle}"
-                                Margin="0,0,2,0"
+                                Style="{StaticResource GhostIconButtonStyle}"
+                                Margin="0"
                                 Click="OnSwitchModeClick">
                             <Path x:Name="SwitchModeIconPath"
                                   Width="11.5"
@@ -302,37 +177,16 @@
                                   StrokeEndLineCap="Round"
                                   Data="M 1,2.5 L 11,2.5 M 1,6 L 11,6 M 1,9.5 L 7.5,9.5" />
                         </Button>
-
-                        <!-- 3) Expand / Collapse Agenda (hidden in CompactAgenda) -->
-                        <Button x:Name="ExpandToggleButton"
-                                Style="{StaticResource CalendarHeaderIconButtonStyle}"
-                                Click="OnExpandToggleClick">
-                            <Path Width="8.5"
-                                  Height="5.5"
-                                  Stretch="Uniform"
-                                  Stroke="{DynamicResource SecondaryTextBrush}"
-                                  StrokeThickness="1.4"
-                                  StrokeStartLineCap="Round"
-                                  StrokeEndLineCap="Round"
-                                  StrokeLineJoin="Round"
-                                  RenderTransformOrigin="0.5,0.5"
-                                  Data="M 0.5,0.7 L 4.25,4.5 L 8,0.7">
-                                <Path.RenderTransform>
-                                    <RotateTransform x:Name="ExpandChevronRotate" Angle="0" />
-                                </Path.RenderTransform>
-                            </Path>
-                        </Button>
                     </StackPanel>
                 </Grid>
 
-                <!-- Month Calendar Section (MinimalMonth & ExpandedMonthAgenda) -->
+                <!-- Month Calendar Section -->
                 <Border x:Name="MonthSectionBorder"
                         Style="{StaticResource InnerGlassPillStyle}"
-                        Margin="14,0,14,0"
-                        Padding="8,7">
+                        Padding="8">
                     <StackPanel>
                         <!-- Month navigation bar -->
-                        <Grid Margin="0,0,0,5">
+                        <Grid Margin="0,0,0,4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
@@ -370,8 +224,8 @@
 
                             <Button x:Name="TodayButton"
                                     Grid.Column="2"
-                                    Padding="6,0"
-                                    Margin="0,0,3,0"
+                                    Padding="8,0"
+                                    Margin="0,0,4,0"
                                     Style="{StaticResource CalendarNavPillButtonStyle}"
                                     Click="OnTodayClick">
                                 <TextBlock x:Name="TodayButtonText"
@@ -413,12 +267,9 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Agenda Section (CompactAgenda & ExpandedMonthAgenda) -->
-                <StackPanel x:Name="AgendaSectionPanel"
-                            Margin="14,8,14,0"
-                            Visibility="Collapsed">
-                    <!-- Selected day sub-header + sync status badge -->
-                    <Grid x:Name="AgendaSubHeaderGrid" Margin="2,0,2,5">
+                <!-- Compact Agenda Section -->
+                <StackPanel x:Name="AgendaSectionPanel" Visibility="Collapsed">
+                    <Grid x:Name="AgendaSubHeaderGrid" Margin="4,0,4,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -448,7 +299,7 @@
                                 Click="OnStatusBadgeClick">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
-                                    <Border CornerRadius="6"
+                                    <Border CornerRadius="{DynamicResource MicroBadgeCornerRadius}"
                                             Background="Transparent"
                                             Padding="{TemplateBinding Padding}">
                                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -469,7 +320,7 @@
                     <!-- Unconfigured guided pill -->
                     <Border x:Name="UnconfiguredPanel"
                             Style="{StaticResource InnerGlassPillStyle}"
-                            Padding="10,12"
+                            Padding="8,12"
                             Visibility="Collapsed">
                         <StackPanel HorizontalAlignment="Center">
                             <TextBlock x:Name="UnconfiguredHintText"
@@ -482,7 +333,7 @@
                             <Button x:Name="OpenSettingsButton"
                                     Margin="0,8,0,0"
                                     HorizontalAlignment="Center"
-                                    Style="{StaticResource CalendarActionPillButtonStyle}"
+                                    Style="{StaticResource GlassTextButtonStyle}"
                                     Click="OnOpenSettingsClick">
                                 <TextBlock x:Name="OpenSettingsButtonText"
                                            Text="前往设置"
@@ -497,7 +348,7 @@
                     <!-- Events container pill -->
                     <Border x:Name="AgendaListBorder"
                             Style="{StaticResource InnerGlassPillStyle}"
-                            Padding="6,6">
+                            Padding="8">
                         <StackPanel>
                             <TextBlock x:Name="NoEventsText"
                                        Text="当日暂无日程"
@@ -514,16 +365,16 @@
                                           HorizontalScrollBarVisibility="Disabled"
                                           local:WidgetWindowBase.IsInteractiveControl="True">
                                 <ScrollViewer.Resources>
-                                    <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimCalendarScrollBarStyle}" />
+                                    <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimWidgetScrollBarStyle}" />
                                 </ScrollViewer.Resources>
                                 <StackPanel x:Name="AgendaItemsPanel" />
                             </ScrollViewer>
 
                             <Button x:Name="ToggleAllEventsButton"
-                                    Margin="2,4,2,0"
+                                    Margin="0,8,0,0"
                                     Padding="8,3"
                                     HorizontalContentAlignment="Center"
-                                    Style="{StaticResource CalendarNavPillButtonStyle}"
+                                    Style="{StaticResource GlassTextButtonStyle}"
                                     Visibility="Collapsed"
                                     Click="OnToggleAllEventsClick">
                                 <TextBlock x:Name="ToggleAllEventsText"
@@ -536,11 +387,11 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Upcoming preview footer (visible in CompactAgenda when NextUpcomingEvent != null) -->
+                    <!-- Upcoming preview footer -->
                     <TextBlock x:Name="UpcomingFooterText"
                                Text=""
                                FontSize="10.5"
-                               Margin="4,6,4,0"
+                               Margin="4,8,4,0"
                                TextTrimming="CharacterEllipsis"
                                Style="{StaticResource TabularBodyTextStyle}"
                                Foreground="{DynamicResource MutedTextBrush}"

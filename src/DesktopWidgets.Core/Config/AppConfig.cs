@@ -11,6 +11,14 @@ public enum AppLanguage
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+public enum SettingsAppearance
+{
+    System,
+    Light,
+    Dark
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
 public enum WidgetTheme
 {
     LiquidGlass,
@@ -23,6 +31,7 @@ public sealed class WidgetPlacement
     public bool Enabled { get; set; } = true;
     public double? Left { get; set; }
     public double? Top { get; set; }
+    public double? RestingHeight { get; set; }
     public bool ClickThroughWhenLocked { get; set; } = true;
 }
 
@@ -91,6 +100,7 @@ public sealed class GeneralConfig
     public int ConfigVersion { get; set; } = 0;
     public AppLanguage Language { get; set; } = AppLanguage.ZhCN;
     public WidgetTheme Theme { get; set; } = WidgetTheme.LiquidGlass;
+    public SettingsAppearance SettingsAppearance { get; set; } = SettingsAppearance.System;
     public GlassBackdropMode BackdropMode { get; set; } = GlassBackdropMode.CrystalLiquid;
     public string AccentHex { get; set; } = "#7DD3FC";
     public double Opacity { get; set; } = 0.14;
@@ -105,6 +115,8 @@ public sealed class GeneralConfig
 public sealed class MediaConfig
 {
     public bool HideWhenIdle { get; set; } = false;
+    public bool ShowLyrics { get; set; }
+    public string ProtectedLyricsApiKeyBase64 { get; set; } = string.Empty;
 }
 
 public sealed class WeatherConfig
@@ -202,6 +214,8 @@ public sealed partial class AppConfig
             Weather.AutoDetectLocation = true;
             General.ConfigVersion = GeneralConfig.CurrentConfigVersion;
         }
+
+        if (!Enum.IsDefined(General.SettingsAppearance)) General.SettingsAppearance = SettingsAppearance.System;
 
         General.Opacity = Math.Clamp(General.Opacity, 0.0, 0.90);
         General.CardWidth = Math.Clamp(General.CardWidth, GeneralConfig.MinCardWidth, GeneralConfig.MaxCardWidth);

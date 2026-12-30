@@ -1,28 +1,17 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
+using System.Windows.Media.Animation;
 using DesktopWidgets.Core.Config;
 using DesktopWidgets.Core.Localization;
 using DesktopWidgets.Core.Logging;
 using DesktopWidgets.Core.Models;
 using DesktopWidgets.Core.Services;
-using MediaColor = System.Windows.Media.Color;
 
 namespace DesktopWidgets.App.Views;
 
 public partial class SystemMonitorWidget : WidgetWindowBase
 {
-    private static readonly SolidColorBrush CoolBgBrush = CreateFrozenBrush(0x24, 0x7D, 0xD3, 0xFC);
-    private static readonly SolidColorBrush CoolFgBrush = CreateFrozenBrush(0xFF, 0x9B, 0xE2, 0xFF);
-    private static readonly SolidColorBrush WarmBgBrush = CreateFrozenBrush(0x2C, 0xFB, 0xBF, 0x24);
-    private static readonly SolidColorBrush WarmFgBrush = CreateFrozenBrush(0xFF, 0xFC, 0xD3, 0x4D);
-    private static readonly SolidColorBrush HotBgBrush = CreateFrozenBrush(0x34, 0xFB, 0x71, 0x85);
-    private static readonly SolidColorBrush HotFgBrush = CreateFrozenBrush(0xFF, 0xFD, 0xA4, 0xAF);
-    private static readonly SolidColorBrush LowPowerBoltBrush = CreateFrozenBrush(0xFF, 0x4A, 0xDE, 0x80);
-    private static readonly SolidColorBrush MidPowerBoltBrush = CreateFrozenBrush(0xFF, 0xFB, 0xBF, 0x24);
-    private static readonly SolidColorBrush HighPowerBoltBrush = CreateFrozenBrush(0xFF, 0xFB, 0x71, 0x85);
-
     private AppLanguage _language = AppLanguage.ZhCN;
     private SystemMetricsSnapshot? _lastSnapshot;
 
@@ -47,8 +36,8 @@ public partial class SystemMonitorWidget : WidgetWindowBase
 
     protected override void OnHoverStateChanged(bool isHovered)
     {
-        GpuNameText.Visibility = isHovered ? Visibility.Collapsed : Visibility.Visible;
-        HoverHintText.Visibility = isHovered ? Visibility.Visible : Visibility.Collapsed;
+        AnimateOpacity(GpuNameText, isHovered ? 0.0 : 1.0);
+        AnimateOpacity(HoverHintText, isHovered ? 1.0 : 0.0);
     }
 
     protected override void OnCardClicked()
@@ -96,17 +85,18 @@ public partial class SystemMonitorWidget : WidgetWindowBase
         {
             var watts = snapshot.SystemPowerWatts.Value;
             SystemPowerText.Text = watts >= 100.0 ? $"{Math.Round(watts):0} W" : $"{watts:0.0} W";
-            PowerBoltIcon.Fill = watts >= 85.0
-                ? HighPowerBoltBrush
-                : watts >= 35.0
-                    ? MidPowerBoltBrush
-                    : LowPowerBoltBrush;
+            PowerBoltIcon.SetResourceReference(System.Windows.Shapes.Path.FillProperty, watts switch
+            {
+                >= 85.0 => "DangerBrush",
+                >= 35.0 => "WarningBrush",
+                _ => "SuccessBrush"
+            });
             PowerBatteryBadge.Visibility = snapshot.IsOnBattery ? Visibility.Visible : Visibility.Collapsed;
-            SystemPowerPill.Visibility = Visibility.Visible;
+            SystemPowerSection.Visibility = Visibility.Visible;
         }
         else
         {
-            SystemPowerPill.Visibility = Visibility.Collapsed;
+            SystemPowerSection.Visibility = Visibility.Collapsed;
         }
 
         RefreshLocalizedPowerAndTooltip();
@@ -151,6 +141,18 @@ public partial class SystemMonitorWidget : WidgetWindowBase
             : s.SysTooltip;
     }
 
+    private static void AnimateOpacity(UIElement target, double to)
+    {
+        var anim = new DoubleAnimation(target.Opacity, to, TimeSpan.FromMilliseconds(160))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        anim.Completed += (_, _) => target.Opacity = to;
+        target.Opacity = to;
+        target.BeginAnimation(OpacityProperty, anim);
+    }
+
     private static void ApplyThermalBadge(Border pill, TextBlock text, double? tempCelsius)
     {
         if (!tempCelsius.HasValue)
@@ -161,29 +163,14 @@ public partial class SystemMonitorWidget : WidgetWindowBase
 
         var t = tempCelsius.Value;
         text.Text = $"{Math.Round(t):0}°";
-        if (t >= 80.0)
+        var (background, foreground) = t switch
         {
-            pill.Background = HotBgBrush;
-            text.Foreground = HotFgBrush;
-        }
-        else if (t >= 60.0)
-        {
-            pill.Background = WarmBgBrush;
-            text.Foreground = WarmFgBrush;
-        }
-        else
-        {
-            pill.Background = CoolBgBrush;
-            text.Foreground = CoolFgBrush;
-        }
-
+            >= 80.0 => ("DangerSoftBrush", "DangerBrush"),
+            >= 60.0 => ("WarningSoftBrush", "WarningBrush"),
+            _ => ("AccentSoftBrush", "PrimaryTextBrush")
+        };
+        pill.SetResourceReference(Border.BackgroundProperty, background);
+        text.SetResourceReference(TextBlock.ForegroundProperty, foreground);
         pill.Visibility = Visibility.Visible;
-    }
-
-    private static SolidColorBrush CreateFrozenBrush(byte a, byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(MediaColor.FromArgb(a, r, g, b));
-        brush.Freeze();
-        return brush;
     }
 }

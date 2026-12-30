@@ -22,9 +22,11 @@ public partial class MediaWidget : WidgetWindowBase
     public event Func<Task>? PlayPauseRequested;
     public event Func<Task>? NextRequested;
 
-    public MediaWidget() : base("media")
+    public MediaWidget(Func<LyricsTrack, CancellationToken, Task<LyricsResult>> findLyrics) : base("media")
     {
+        _findLyrics = findLyrics;
         InitializeComponent();
+        InitializeLyrics();
         ApplyLanguage(AppLanguage.ZhCN);
     }
 
@@ -36,9 +38,10 @@ public partial class MediaWidget : WidgetWindowBase
         PrevButton.ToolTip = s.MediaPrevTip;
         PlayPauseButton.ToolTip = s.MediaPlayPauseTip;
         NextButton.ToolTip = s.MediaNextTip;
+        ApplyLyricsLanguage(s);
         if (_snapshot.HasSession)
         {
-            UpdateTimelineDisplay(_snapshot.Position, _snapshot.Duration);
+            UpdateTimelineDisplay(GetPlaybackPosition(), _snapshot.Duration);
         }
     }
 
@@ -68,6 +71,7 @@ public partial class MediaWidget : WidgetWindowBase
             {
                 SetAutoHidden(false);
             }
+            RefreshLyrics();
             return;
         }
 
@@ -79,7 +83,8 @@ public partial class MediaWidget : WidgetWindowBase
         PlayIconPath.Visibility = snapshot.IsPlaying ? Visibility.Collapsed : Visibility.Visible;
         PauseIconPath.Visibility = snapshot.IsPlaying ? Visibility.Visible : Visibility.Collapsed;
 
-        UpdateTimelineDisplay(snapshot.Position, snapshot.Duration);
+        var position = GetPlaybackPosition();
+        UpdateTimelineDisplay(position, snapshot.Duration);
 
         if (!ReferenceEquals(_lastThumbRef, snapshot.ThumbnailBytes))
         {
@@ -88,6 +93,9 @@ public partial class MediaWidget : WidgetWindowBase
         }
 
         ApplyVisibilityState();
+        RefreshLyrics();
+        UpdateLyricHighlight(position);
+        UpdateLyricsClock();
     }
 
     public void TickInterpolatedProgress()
@@ -97,10 +105,15 @@ public partial class MediaWidget : WidgetWindowBase
             return;
         }
 
+        UpdateTimelineDisplay(GetPlaybackPosition(), _snapshot.Duration);
+    }
+
+    private TimeSpan GetPlaybackPosition()
+    {
+        var position = _snapshot.Position;
         var elapsed = DateTimeOffset.UtcNow - _snapshot.CapturedAtUtc;
-        var pos = _snapshot.Position + elapsed;
-        if (pos > _snapshot.Duration) pos = _snapshot.Duration;
-        UpdateTimelineDisplay(pos, _snapshot.Duration);
+        if (_snapshot.IsPlaying && elapsed > TimeSpan.Zero) position += elapsed;
+        return _snapshot.Duration > TimeSpan.Zero && position > _snapshot.Duration ? _snapshot.Duration : position;
     }
 
     private void UpdateTimelineDisplay(TimeSpan pos, TimeSpan dur)

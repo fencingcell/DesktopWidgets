@@ -16,7 +16,8 @@ public sealed class SmtcMediaProvider : IMediaProvider
     private MediaSessionSnapshot _current = MediaSessionSnapshot.Empty;
     private string _lastTrackKey = string.Empty;
     private byte[]? _cachedThumbnail;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private readonly object _subscriptionGate = new();
 
     public event EventHandler<MediaSessionSnapshot>? SessionChanged;
     public MediaSessionSnapshot Current => _current;
@@ -27,11 +28,15 @@ public sealed class SmtcMediaProvider : IMediaProvider
 
         try
         {
-            _manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask(ct).ConfigureAwait(false);
-            _manager.CurrentSessionChanged += OnCurrentSessionChanged;
-            _manager.SessionsChanged += OnSessionsChanged;
-
-            AttachToSession(_manager.GetCurrentSession());
+            var manager = await GlobalSystemMediaTransportControlsSessionManager.RequestAsync().AsTask(ct).ConfigureAwait(false);
+            lock (_subscriptionGate)
+            {
+                if (_disposed) return;
+                _manager = manager;
+                manager.CurrentSessionChanged += OnCurrentSessionChanged;
+                manager.SessionsChanged += OnSessionsChanged;
+                BindSession(manager.GetCurrentSession());
+            }
             await RefreshSnapshotAsync(forceReloadThumbnail: true, ct).ConfigureAwait(false);
             AppLogger.Info("SmtcMediaProvider initialized.");
         }
@@ -101,6 +106,15 @@ public sealed class SmtcMediaProvider : IMediaProvider
 
     private void AttachToSession(GlobalSystemMediaTransportControlsSession? session)
     {
+        lock (_subscriptionGate)
+        {
+            if (_disposed) return;
+            BindSession(session);
+        }
+    }
+
+    private void BindSession(GlobalSystemMediaTransportControlsSession? session)
+    {
         if (_currentSession is not null)
         {
             try
@@ -141,6 +155,7 @@ public sealed class SmtcMediaProvider : IMediaProvider
         string? trackChangedToScheduleRetry = null;
         try
         {
+            if (_disposed) return;
             var session = _currentSession ?? _manager?.GetCurrentSession();
             if (session is null)
             {
@@ -159,6 +174,7 @@ public sealed class SmtcMediaProvider : IMediaProvider
 
             var playback = session.GetPlaybackInfo();
             var timeline = session.GetTimelineProperties();
+            var timelineReadAt = DateTimeOffset.UtcNow;
 
             var title = props?.Title?.Trim() ?? string.Empty;
             var artist = props?.Artist?.Trim() ?? string.Empty;
@@ -172,6 +188,9 @@ public sealed class SmtcMediaProvider : IMediaProvider
             var position = timeline is not null && timeline.Position >= timeline.StartTime
                 ? timeline.Position - timeline.StartTime
                 : TimeSpan.Zero;
+            // Position refers to the session's timeline timestamp, even when reading it later for a metadata change.
+            var positionAt = timeline is not null && timeline.LastUpdatedTime > DateTimeOffset.UnixEpoch &&
+                timeline.LastUpdatedTime <= timelineReadAt ? timeline.LastUpdatedTime : timelineReadAt;
             if (duration > TimeSpan.Zero && position > duration)
             {
                 position = duration;
@@ -217,7 +236,7 @@ public sealed class SmtcMediaProvider : IMediaProvider
                     Position: position,
                     Duration: duration,
                     ThumbnailBytes: thumb,
-                    CapturedAtUtc: DateTimeOffset.UtcNow)
+                    CapturedAtUtc: positionAt)
                 : MediaSessionSnapshot.Empty;
 
             Publish(snapshot);
@@ -302,20 +321,23 @@ public sealed class SmtcMediaProvider : IMediaProvider
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-
-        AttachToSession(null);
-        if (_manager is not null)
+        lock (_subscriptionGate)
         {
-            try
+            if (_disposed) return;
+            _disposed = true;
+            BindSession(null);
+            if (_manager is not null)
             {
-                _manager.CurrentSessionChanged -= OnCurrentSessionChanged;
-                _manager.SessionsChanged -= OnSessionsChanged;
+                try
+                {
+                    _manager.CurrentSessionChanged -= OnCurrentSessionChanged;
+                    _manager.SessionsChanged -= OnSessionsChanged;
+                }
+                catch { }
+                _manager = null;
             }
-            catch { }
-            _manager = null;
         }
-        _refreshLock.Dispose();
+        // In-flight WinRT requests can still release the semaphore. Its wait handle
+        // is never created and it can be collected with this instance.
     }
 }

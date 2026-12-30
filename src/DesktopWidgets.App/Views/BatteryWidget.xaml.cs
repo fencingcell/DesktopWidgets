@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Windows;
-using System.Windows.Media;
 using DesktopWidgets.Core.Config;
 using DesktopWidgets.Core.Localization;
 using DesktopWidgets.Core.Logging;
@@ -10,6 +9,8 @@ namespace DesktopWidgets.App.Views;
 
 public partial class BatteryWidget : WidgetWindowBase
 {
+    public enum BatteryLevel { Normal, Low, Critical, Charging }
+
     public sealed class BatteryRowViewModel
     {
         public string IconGlyph { get; init; } = "\uE702";
@@ -17,7 +18,8 @@ public partial class BatteryWidget : WidgetWindowBase
         public int Percentage { get; init; }
         public string PercentText => $"{Percentage}%";
         public Visibility ChargingVisibility { get; init; } = Visibility.Collapsed;
-        public System.Windows.Media.Brush LevelBrush { get; init; } = System.Windows.Media.Brushes.DeepSkyBlue;
+        public Visibility DividerVisibility { get; init; } = Visibility.Collapsed;
+        public BatteryLevel Level { get; init; }
     }
 
     private bool _hideWhenEmpty;
@@ -78,24 +80,21 @@ public partial class BatteryWidget : WidgetWindowBase
 
         EmptyText.Visibility = Visibility.Collapsed;
 
-        var accent = TryFindResource("ProgressFillBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.DeepSkyBlue;
-        var warn = TryFindResource("WarningBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.Orange;
-        var danger = TryFindResource("DangerBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.OrangeRed;
-        var success = TryFindResource("SuccessBrush") as System.Windows.Media.Brush ?? System.Windows.Media.Brushes.LightGreen;
-
-        var rows = devices.Select(d => new BatteryRowViewModel
+        var rows = devices.Select((d, idx) => new BatteryRowViewModel
         {
             IconGlyph = MapCategoryGlyph(d.Category),
             Name = d.Name,
             Percentage = d.Percentage,
             ChargingVisibility = d.IsCharging == true ? Visibility.Visible : Visibility.Collapsed,
-            LevelBrush = d.IsCharging == true
-                ? success
-                : d.Percentage <= 10
-                    ? danger
-                    : d.Percentage <= lowThreshold
-                        ? warn
-                        : accent
+            DividerVisibility = idx == 0 ? Visibility.Collapsed : Visibility.Visible,
+            Level = d.IsCharging == true
+                ? BatteryLevel.Charging
+                : d.Percentage switch
+                {
+                    <= 10 => BatteryLevel.Critical,
+                    _ when d.Percentage <= lowThreshold => BatteryLevel.Low,
+                    _ => BatteryLevel.Normal
+                }
         }).ToList();
 
         DevicesList.ItemsSource = rows;

@@ -16,6 +16,10 @@ public sealed class DesktopPinGuard : IDisposable
     private readonly NativeMethods.WinEventDelegate _minimizeDelegate;
     private IntPtr _foregroundHook;
     private IntPtr _minimizeHook;
+    private readonly NativeMethods.WinEventDelegate _windowDelegate;
+    private IntPtr _windowHook;
+    private IntPtr _locationHook;
+    public event Action? VisibilityChanged;
     private bool _disposed;
 
     public DesktopPinGuard(Action<Action> dispatchToUi)
@@ -23,6 +27,7 @@ public sealed class DesktopPinGuard : IDisposable
         _dispatchToUi = dispatchToUi;
         _foregroundDelegate = OnForegroundChanged;
         _minimizeDelegate = OnMinimizeStart;
+        _windowDelegate = OnWindowChanged;
     }
 
     public void Start()
@@ -47,7 +52,17 @@ public sealed class DesktopPinGuard : IDisposable
             0,
             NativeMethods.WINEVENT_OUTOFCONTEXT);
 
+        // EVENT_OBJECT_SHOW/HIDE and EVENT_OBJECT_LOCATIONCHANGE, skip our own animations.
+        _windowHook = NativeMethods.SetWinEventHook(0x8002, 0x8003, IntPtr.Zero, _windowDelegate, 0, 0, 2);
+        _locationHook = NativeMethods.SetWinEventHook(0x800B, 0x800B, IntPtr.Zero, _windowDelegate, 0, 0, 2);
         AppLogger.Info($"DesktopPinGuard hooks installed (fg={_foregroundHook != IntPtr.Zero}, min={_minimizeHook != IntPtr.Zero}).");
+    }
+
+    private void OnWindowChanged(IntPtr hook, uint type, IntPtr hwnd, int obj, int child, uint thread, uint time)
+    {
+        if (_disposed || obj != 0 || child != 0 || hwnd == IntPtr.Zero) return;
+        if ((NativeMethods.GetWindowLongPtr(hwnd, -16).ToInt64() & 0x40000000) != 0) return;
+        VisibilityChanged?.Invoke();
     }
 
     public void Register(IntPtr hwnd)
@@ -95,6 +110,7 @@ public sealed class DesktopPinGuard : IDisposable
     {
         if (_disposed || hwnd == IntPtr.Zero) return;
 
+        VisibilityChanged?.Invoke();
         var cls = NativeMethods.GetWindowClassName(hwnd);
         if (string.Equals(cls, "Progman", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(cls, "WorkerW", StringComparison.OrdinalIgnoreCase))
@@ -114,6 +130,7 @@ public sealed class DesktopPinGuard : IDisposable
     {
         if (_disposed || hwnd == IntPtr.Zero) return;
 
+        VisibilityChanged?.Invoke();
         bool isOurs;
         lock (_gate)
         {
@@ -142,6 +159,8 @@ public sealed class DesktopPinGuard : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        if (_windowHook != IntPtr.Zero) NativeMethods.UnhookWinEvent(_windowHook);
+        if (_locationHook != IntPtr.Zero) NativeMethods.UnhookWinEvent(_locationHook);
 
         if (_foregroundHook != IntPtr.Zero)
         {

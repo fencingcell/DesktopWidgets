@@ -1,0 +1,92 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- Opaque fallback used only when Windows transparency effects are disabled -->
+    <SolidColorBrush x:Key="CanvasBg" Color="#EAF1F8" />
+    <SolidColorBrush x:Key="DividerBrush" Color="#3C7C9BB8" />
+    <SolidColorBrush x:Key="InputBg" Color="#7AFFFFFF" />
+    <SolidColorBrush x:Key="InputBorder" Color="#888EAAC6" />
+    <SolidColorBrush x:Key="InputFocusBorder" Color="#0E63B0" />
+    <SolidColorBrush x:Key="TextPrimary" Color="#17263A" />
+    <SolidColorBrush x:Key="TextSecondary" Color="#2C445D" />
+    <SolidColorBrush x:Key="TextMuted" Color="#3D5670" />
+    <SolidColorBrush x:Key="AccentBlue" Color="#0F60A8" />
+    <SolidColorBrush x:Key="AccentViolet" Color="#6342B5" />
+    <SolidColorBrush x:Key="AccentWarm" Color="#944E1B" />
+    <SolidColorBrush x:Key="SuccessInk" Color="#14613E" />
+    <SolidColorBrush x:Key="WarningInk" Color="#80530B" />
+    <SolidColorBrush x:Key="DangerInk" Color="#A0274E" />
+    <SolidColorBrush x:Key="SelectionBg" Color="#85A2CEFA" />
+    <SolidColorBrush x:Key="HoverBg" Color="#6CD8EEFF" />
+    <SolidColorBrush x:Key="SelectedBg" Color="#66B2DBFF" />
+    <SolidColorBrush x:Key="SelectedBorder" Color="#8F5592CA" />
+    <SolidColorBrush x:Key="ControlBg" Color="#68FFFFFF" />
+    <SolidColorBrush x:Key="ControlBorder" Color="#8C89A8C6" />
+    <SolidColorBrush x:Key="PressedBg" Color="#82A0CEFA" />
+    <SolidColorBrush x:Key="TrackBg" Color="#6691B1D1" />
+    <SolidColorBrush x:Key="ThumbBrush" Color="#685A7999" />
+    <SolidColorBrush x:Key="ThumbHoverBrush" Color="#9C436587" />
+    <SolidColorBrush x:Key="ThumbPressedBrush" Color="#CC2E5275" />
+    <SolidColorBrush x:Key="SwitchKnob" Color="#FAFDFF" />
+    <SolidColorBrush x:Key="ActionFg" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="ActionBg" Color="#D8195B9E" />
+    <SolidColorBrush x:Key="ActionHoverBg" Color="#EB144E8B" />
+    <SolidColorBrush x:Key="ActionPressedBg" Color="#F5103F70" />
+    <SolidColorBrush x:Key="ActionBorder" Color="#90589EE0" />
+    <SolidColorBrush x:Key="PopupBg" Color="#E6F6FBFF" />
+    <SolidColorBrush x:Key="ListBg" Color="#48EEF7FF" />
+    <SolidColorBrush x:Key="AltRowBg" Color="#2EDCECF9" />
+    <SolidColorBrush x:Key="GroupHeaderBg" Color="#52E2F1FC" />
+    <SolidColorBrush x:Key="ReadoutBg" Color="#54DDF0FF" />
+    <SolidColorBrush x:Key="FocusCue" Color="#0E5EA6" />
+    <SolidColorBrush x:Key="SpecularEdge" Color="#F5FFFFFF" />
+
+    <!-- Ultra-clear translucent liquid glass window wash over Win11 DWM Acrylic -->
+    <LinearGradientBrush x:Key="SettingsSurfaceBrush" StartPoint="0,0" EndPoint="0.45,1">
+        <GradientStop Color="#1CFFFFFF" Offset="0" />
+        <GradientStop Color="#0CE0F3FF" Offset="0.52" />
+        <GradientStop Color="#1ED4ECFF" Offset="1" />
+    </LinearGradientBrush>
+
+    <!-- Translucent crystal glass rail & footer wash -->
+    <LinearGradientBrush x:Key="SidebarBg" StartPoint="0,0" EndPoint="0.35,1">
+        <GradientStop Color="#56FFFFFF" Offset="0" />
+        <GradientStop Color="#32EEF8FF" Offset="0.55" />
+        <GradientStop Color="#44DFF0FF" Offset="1" />
+    </LinearGradientBrush>
+
+    <!-- Elevated sculpted liquid glass card surface -->
+    <LinearGradientBrush x:Key="CardBg" StartPoint="0,0" EndPoint="0.45,1">
+        <GradientStop Color="#66FFFFFF" Offset="0" />
+        <GradientStop Color="#34F0F9FF" Offset="0.50" />
+        <GradientStop Color="#48DFF1FF" Offset="1" />
+    </LinearGradientBrush>
+
+    <!-- Prismatic diagonal specular rim (bright top-left caustic, cool glass thickness, subtle bottom bounce) -->
+    <LinearGradientBrush x:Key="CardBorder" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#F5FFFFFF" Offset="0" />
+        <GradientStop Color="#7AFFFFFF" Offset="0.42" />
+        <GradientStop Color="#667096BC" Offset="0.78" />
+        <GradientStop Color="#C4FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+
+    <!-- Curved optical lens reflection at top-left -->
+    <RadialGradientBrush x:Key="SettingsReflectionBrush" Center="0.16,-0.12" GradientOrigin="0.16,-0.12" RadiusX="0.62" RadiusY="0.58">
+        <GradientStop Color="#8EFFFFFF" Offset="0" />
+        <GradientStop Color="#40D6F0FF" Offset="0.52" />
+        <GradientStop Color="#00D6F0FF" Offset="1" />
+    </RadialGradientBrush>
+
+    <!-- Cursor-tracking liquid caustic glow -->
+    <RadialGradientBrush x:Key="SettingsPointerBrush" Center="0.5,0.5" GradientOrigin="0.5,0.5" RadiusX="0.28" RadiusY="0.40">
+        <GradientStop Color="#7CFFFFFF" Offset="0" />
+        <GradientStop Color="#32E0F2FF" Offset="0.52" />
+        <GradientStop Color="#00E0F2FF" Offset="1" />
+    </RadialGradientBrush>
+
+    <!-- Top luminous caustic edge lip -->
+    <LinearGradientBrush x:Key="SettingsTopEdgeBrush" StartPoint="0,0.5" EndPoint="1,0.5">
+        <GradientStop Color="#00FFFFFF" Offset="0" />
+        <GradientStop Color="#FAFFFFFF" Offset="0.50" />
+        <GradientStop Color="#00FFFFFF" Offset="1" />
+    </LinearGradientBrush>
+</ResourceDictionary>

@@ -32,10 +32,12 @@ public static class ThemeManager
         var isCrystal = cfg.BackdropMode == GlassBackdropMode.CrystalLiquid;
         var accent = ParseColorOrDefault(cfg.AccentHex, Color.FromRgb(0x7D, 0xD3, 0xFC));
 
-        // Generous 20px Apple Liquid Glass super-rounded corners in Crystal mode; 8px native Win11 mask in Blur/Acrylic.
-        var radius = isCrystal ? 20.0 : 8.0;
+        // Apple HIG concentric geometry: 24px outer squircle - 12px uniform margin = 12px inner concentric well.
+        var radius = isCrystal ? 24.0 : 8.0;
         resources["CardCornerRadius"] = new CornerRadius(radius);
         resources["CardInnerCornerRadius"] = new CornerRadius(Math.Max(6.0, radius - 1.5));
+        resources["InnerPillCornerRadius"] = new CornerRadius(isCrystal ? 12.0 : 6.0);
+        resources["MicroBadgeCornerRadius"] = new CornerRadius(isCrystal ? 7.0 : 5.0);
 
         // 1) Card body surface: crystal-clear optical glass with delicate top sheen + bottom bounce reflection.
         if (isLiquid)
@@ -136,11 +138,17 @@ public static class ThemeManager
 
         resources["EditBorderBrush"] = CreateFrozenBrush(Color.FromArgb(0xCC, accent.R, accent.G, accent.B));
         resources["InnerPillBrush"] = CreateFrozenBrush(isLight
-            ? Color.FromArgb(0x38, 255, 255, 255)
-            : Color.FromArgb(isLiquid ? (byte)0x34 : (byte)0x2C, 8, 11, 18));
+            ? Color.FromArgb(0x3A, 255, 255, 255)
+            : Color.FromArgb(isLiquid ? (byte)0x38 : (byte)0x2E, 8, 11, 18));
         resources["InnerPillBorderBrush"] = CreateFrozenBrush(isLight
-            ? Color.FromArgb(0x58, 255, 255, 255)
-            : Color.FromArgb(isLiquid ? (byte)0x1E : (byte)0x18, 220, 232, 255));
+            ? Color.FromArgb(0x5A, 255, 255, 255)
+            : Color.FromArgb(isLiquid ? (byte)0x20 : (byte)0x1A, 220, 232, 255));
+        resources["HairlineDividerBrush"] = CreateFrozenBrush(isLight
+            ? Color.FromArgb(0x18, 15, 23, 42)
+            : Color.FromArgb(0x16, 226, 236, 255));
+        resources["RowHoverBrush"] = CreateFrozenBrush(isLight
+            ? Color.FromArgb(0x18, 15, 23, 42)
+            : Color.FromArgb(0x18, 255, 255, 255));
 
         resources["PrimaryTextBrush"] = CreateFrozenBrush(isLight
             ? Color.FromRgb(0x11, 0x17, 0x22)
@@ -157,6 +165,17 @@ public static class ThemeManager
 
         resources["AccentBrush"] = CreateFrozenBrush(accent);
         resources["AccentSoftBrush"] = CreateFrozenBrush(Color.FromArgb(0x38, accent.R, accent.G, accent.B));
+
+        var success = isLight ? Color.FromRgb(0x16, 0x65, 0x34) : Color.FromRgb(0x4A, 0xDE, 0x80);
+        var warning = isLight ? Color.FromRgb(0x85, 0x4D, 0x0E) : Color.FromRgb(0xFB, 0xBF, 0x24);
+        var danger = isLight ? Color.FromRgb(0x9F, 0x12, 0x39) : Color.FromRgb(0xFB, 0x71, 0x85);
+        resources["SuccessBrush"] = CreateFrozenBrush(success);
+        resources["WarningBrush"] = CreateFrozenBrush(warning);
+        resources["DangerBrush"] = CreateFrozenBrush(danger);
+        resources["SuccessSoftBrush"] = CreateFrozenBrush(Color.FromArgb(0x26, success.R, success.G, success.B));
+        resources["WarningSoftBrush"] = CreateFrozenBrush(Color.FromArgb(0x2C, warning.R, warning.G, warning.B));
+        resources["DangerSoftBrush"] = CreateFrozenBrush(Color.FromArgb(0x34, danger.R, danger.G, danger.B));
+        resources["UploadBrush"] = CreateFrozenBrush(isLight ? Color.FromRgb(0x07, 0x59, 0x85) : accent);
 
         var progressFill = new LinearGradientBrush
         {

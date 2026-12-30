@@ -154,6 +154,21 @@ public static class DesktopWindowHost
             NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE);
     }
 
+    /// <summary>
+    /// Atomically updates a window's pixel position and size in a single Win32 SetWindowPos call
+    /// so horizontal expansions/collapses never emit split move+resize frames.
+    /// </summary>
+    public static void SetWindowBounds(IntPtr hwnd, int x, int y, int width, int height)
+    {
+        if (hwnd == IntPtr.Zero || width <= 0 || height <= 0) return;
+
+        NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_BOTTOM,
+            x, y, width, height,
+            NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_NOZORDER);
+    }
+
     public static void RestoreAndPinBottom(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero) return;

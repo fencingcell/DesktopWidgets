@@ -33,10 +33,13 @@ public sealed class Win32SystemMetricsProvider : ISystemMetricsProvider
     private ResolvedPowerReading _latestPower;
     private double? _smoothedSystemWatts;
     private volatile bool _isPaused;
+    private readonly object _sampleGate = new();
+    private int _resetBaseline;
     private bool _disposed;
 
-    public Win32SystemMetricsProvider()
+    public Win32SystemMetricsProvider(bool startPaused = false)
     {
+        _isPaused = startPaused;
         if (!_nvml.IsAvailable)
         {
             _pdhGpu = new PdhGpuMonitor();
@@ -54,9 +57,26 @@ public sealed class Win32SystemMetricsProvider : ISystemMetricsProvider
         _ = Task.Run(() => RunTelemetryPollingLoopAsync(_telemetryCts.Token));
     }
 
-    public void SetPaused(bool paused) => _isPaused = paused;
+    public void SetPaused(bool paused)
+    {
+        if (_isPaused && !paused) Interlocked.Exchange(ref _resetBaseline, 1);
+        _isPaused = paused;
+    }
 
     public SystemMetricsSnapshot Sample()
+    {
+        lock (_sampleGate)
+        {
+            if (Interlocked.Exchange(ref _resetBaseline, 0) != 0)
+            {
+                _cpuCalc.Reset();
+                _netCalc.Reset();
+            }
+            return ReadMetrics();
+        }
+    }
+
+    private SystemMetricsSnapshot ReadMetrics()
     {
         var now = DateTimeOffset.UtcNow;
         var cpu = SampleCpu();
@@ -91,7 +111,7 @@ public sealed class Win32SystemMetricsProvider : ISystemMetricsProvider
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(1250));
         try
         {
-            PollTelemetryOnce();
+            if (!_isPaused) PollTelemetryOnce();
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
                 if (_isPaused) continue;

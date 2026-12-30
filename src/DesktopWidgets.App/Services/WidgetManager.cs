@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
@@ -35,12 +36,14 @@ public sealed class WidgetManager : IDisposable
     private readonly FullscreenDetector _fullscreenDetector;
     private readonly AdaptivePollingScheduler _scheduler;
     private readonly Win32SystemMetricsProvider _systemMetricsProvider;
-    private readonly SmtcMediaProvider _mediaProvider;
-    private readonly Win32CoreAudioProvider _audioProvider;
+    private SmtcMediaProvider? _mediaProvider;
+    private Win32CoreAudioProvider? _audioProvider;
     private readonly BatteryAggregator _batteryAggregator;
     private readonly OpenMeteoWeatherProvider _weatherProvider;
     private readonly IpGeolocationService _ipGeolocationService;
     private readonly CustomApiClient _customApiClient;
+    private readonly LyricsLookup _lyricsLookup = new(clientVersion: typeof(WidgetManager).Assembly.GetName().Version!.ToString(3),
+        toSimplifiedChinese: ChineseTextMapper.ToSimplified, toTraditionalChinese: ChineseTextMapper.ToTraditional);
     private readonly ICredentialProtector _credentialProtector;
     private readonly CalDavSyncService _calendarSyncService;
     private readonly CalendarCacheStore _calendarCacheStore;
@@ -60,11 +63,19 @@ public sealed class WidgetManager : IDisposable
     private readonly SemaphoreSlim _locationGate = new(1, 1);
     private readonly object _calendarWindowGate = new();
     private DateTimeOffset _lastAutoLocationUtc = DateTimeOffset.MinValue;
+    private readonly DispatcherTimer _visibilityTimer = new() { Interval = TimeSpan.FromMilliseconds(65) };
+    private volatile bool _sampleMetrics;
+    private volatile bool _tickProgress;
+    private bool _batteryDue, _calendarDue, _weatherDue;
+    private bool _batteryPending;
     private int _metricsIntervalSeconds = 1;
 
     private readonly Dictionary<string, CustomApiWidget> _customApiWidgets = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _customApiLastFetch = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, double> _restingLefts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, double> _restingTops = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, double> _restingHeights = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _legacyHeightUnseededIds = new(StringComparer.OrdinalIgnoreCase);
 
     private AppConfig _config;
     private SystemMonitorWidget? _systemWidget;
@@ -79,7 +90,7 @@ public sealed class WidgetManager : IDisposable
     private IReadOnlyList<WirelessDeviceBattery> _lastBatteryDevices = [];
     private WeatherSnapshot? _lastWeather;
     private CalendarSnapshot? _lastCalendarSnapshot;
-    private int _isQueryingBattery;
+    private bool _isQueryingBattery;
     private int _isQueryingWeather;
     private int _isSyncingCalendar;
     private int _calendarGeneration;
@@ -109,9 +120,7 @@ public sealed class WidgetManager : IDisposable
 
         _fullscreenDetector = new FullscreenDetector();
         _scheduler = new AdaptivePollingScheduler(_config.General.PauseInFullscreen);
-        _systemMetricsProvider = new Win32SystemMetricsProvider();
-        _mediaProvider = new SmtcMediaProvider();
-        _audioProvider = new Win32CoreAudioProvider();
+        _systemMetricsProvider = new Win32SystemMetricsProvider(startPaused: !_config.SystemMonitor.Enabled);
         _batteryAggregator = new BatteryAggregator(
         [
             new LogitechHidppBatteryProvider(),
@@ -153,7 +162,7 @@ public sealed class WidgetManager : IDisposable
         _batteryTimer.Tick += (_, _) => _ = RefreshBatteryAsync();
 
         _weatherTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(_config.Weather.RefreshMinutes) };
-        _weatherTimer.Tick += (_, _) => _ = RefreshWeatherAsync();
+        _weatherTimer.Tick += (_, _) => _ = _weatherWidget is null ? RefreshSunMoonLocationAsync() : RefreshWeatherAsync();
 
         _sunMoonTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
         _sunMoonTimer.Tick += (_, _) =>
@@ -181,7 +190,7 @@ public sealed class WidgetManager : IDisposable
         {
             if (!_scheduler.IsPaused && _audioWidget is { IsMixerExpanded: true })
             {
-                _audioProvider.RefreshAll(includeSessions: true);
+                _audioProvider?.RefreshAll(includeSessions: true);
             }
         };
 
@@ -195,9 +204,14 @@ public sealed class WidgetManager : IDisposable
             _ = RefreshBatteryAsync();
         };
 
-        _mediaProvider.SessionChanged += OnMediaSessionChanged;
-        _audioProvider.StateChanged += OnAudioStateChanged;
-        _scheduler.PauseStateChanged += (_, paused) => _systemMetricsProvider.SetPaused(paused);
+        _visibilityTimer.Tick += (_, _) =>
+        {
+            _visibilityTimer.Stop();
+            RefreshVisibility();
+        };
+        _pinGuard.VisibilityChanged += ScheduleVisibilityCheck;
+        _scheduler.PauseStateChanged += OnPauseChanged;
+        SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
     }
 
@@ -207,7 +221,6 @@ public sealed class WidgetManager : IDisposable
         ThemeManager.ApplyToResources(WpfApp.Current.Resources, _config.General);
         _pinGuard.Start();
         _backdropService.EnsureStaticFallbackLoaded();
-        _audioProvider.Initialize(DesktopWidgets.Core.Localization.AppStrings.For(_config.General.Language).AudioSystemSounds);
 
         var today = DateOnly.FromDateTime(DateTime.Now);
         lock (_calendarWindowGate)
@@ -221,38 +234,15 @@ public sealed class WidgetManager : IDisposable
         _tray.SyncState(_config);
 
         _ = Task.Run(() => RunSteadyMetricsLoopAsync(_cts.Token));
-        _backdropTimer.Start();
         _fullscreenTimer.Start();
-        _batteryTimer.Start();
-        _weatherTimer.Start();
-        _sunMoonTimer.Start();
-        _calendarSyncTimer.Start();
-        _calendarClockTimer.Start();
-        _audioSessionTimer.Start();
-        _customApiTimer.Start();
-
-        _ = InitializeAsyncProvidersAsync();
-    }
-
-    private async Task InitializeAsyncProvidersAsync()
-    {
-        try
-        {
-            await _mediaProvider.InitializeAsync(_cts.Token).ConfigureAwait(false);
-            await RefreshAllDataAsync(forceCustomApis: true).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            AppLogger.Error("Initial async provider startup failed", ex);
-        }
+        _ = RefreshDueCustomApisAsync(forceAll: true);
     }
 
     public async Task RefreshAllDataAsync(bool forceCustomApis = false)
     {
         SampleAndPushSystemMetrics();
         RefreshSunMoonDisplay();
-        _audioProvider.RefreshAll(_audioWidget?.IsMixerExpanded == true);
+        _audioProvider?.RefreshAll(_audioWidget?.IsMixerExpanded == true);
         await Task.WhenAll(
             RefreshBatteryAsync(),
             RefreshWeatherAsync(),
@@ -264,6 +254,9 @@ public sealed class WidgetManager : IDisposable
     public void ApplyConfig(AppConfig updated)
     {
         updated.Normalize();
+        updated.Media.ShowLyrics = _config.Media.ShowLyrics;
+        var lyricsKeyChanged = updated.Media.ProtectedLyricsApiKeyBase64 != _config.Media.ProtectedLyricsApiKeyBase64;
+        var changes = RefreshChanges.Compare(_config, updated);
         var prevIcloud = _config.Calendar.Icloud;
         var nextIcloud = updated.Calendar.Icloud;
         var appleIdChanged = !string.Equals(
@@ -275,8 +268,11 @@ public sealed class WidgetManager : IDisposable
             !string.IsNullOrWhiteSpace(prevIcloud.ProtectedAppPasswordBase64) &&
             string.IsNullOrWhiteSpace(nextIcloud.ProtectedAppPasswordBase64);
 
-        Volatile.Write(ref _calendarAuthPaused, false);
-        Interlocked.Increment(ref _calendarGeneration);
+        if (changes.Calendar)
+        {
+            Volatile.Write(ref _calendarAuthPaused, false);
+            Interlocked.Increment(ref _calendarGeneration);
+        }
 
         if (appleIdChanged || icloudDisabled || passwordCleared)
         {
@@ -294,12 +290,12 @@ public sealed class WidgetManager : IDisposable
         _weatherTimer.Interval = TimeSpan.FromMinutes(_config.Weather.RefreshMinutes);
         _calendarSyncTimer.Interval = TimeSpan.FromMinutes(_config.Calendar.RefreshMinutes);
         Volatile.Write(ref _metricsIntervalSeconds, Math.Clamp(_config.General.SystemRefreshSeconds, 1, 10));
-        _lastAutoLocationUtc = DateTimeOffset.MinValue;
+        if (changes.Weather) _lastAutoLocationUtc = DateTimeOffset.MinValue;
 
-        ReconcileAllWidgets(forceDefaultStackIfUnset: true);
+        ReconcileAllWidgets(forceDefaultStackIfUnset: true, changes);
+        if (lyricsKeyChanged) _mediaWidget?.RefreshLyrics(force: true);
         _tray.SyncState(_config);
-
-        _ = RefreshAllDataAsync(forceCustomApis: true);
+        if (changes.CustomApis) _ = RefreshDueCustomApisAsync(forceAll: true);
     }
 
     private void ScrubIcloudFromCalendarSnapshot()
@@ -375,25 +371,40 @@ public sealed class WidgetManager : IDisposable
 
     public void ResetRightStackLayout()
     {
+        _calendarWidget?.CollapseSideDetail();
+
         _config.SystemMonitor.Left = null;
         _config.SystemMonitor.Top = null;
+        _config.SystemMonitor.RestingHeight = null;
         _config.MediaWidget.Left = null;
         _config.MediaWidget.Top = null;
+        _config.MediaWidget.RestingHeight = null;
         _config.AudioWidget.Left = null;
         _config.AudioWidget.Top = null;
+        _config.AudioWidget.RestingHeight = null;
         _config.BatteryWidget.Left = null;
         _config.BatteryWidget.Top = null;
+        _config.BatteryWidget.RestingHeight = null;
         _config.WeatherWidget.Left = null;
         _config.WeatherWidget.Top = null;
+        _config.WeatherWidget.RestingHeight = null;
         _config.SunMoonWidget.Left = null;
         _config.SunMoonWidget.Top = null;
+        _config.SunMoonWidget.RestingHeight = null;
         _config.CalendarWidget.Left = null;
         _config.CalendarWidget.Top = null;
+        _config.CalendarWidget.RestingHeight = null;
         foreach (var api in _config.CustomApis)
         {
             api.Placement.Left = null;
             api.Placement.Top = null;
+            api.Placement.RestingHeight = null;
         }
+
+        _restingLefts.Clear();
+        _restingTops.Clear();
+        _restingHeights.Clear();
+        _legacyHeightUnseededIds.Clear();
 
         ReconcileAllWidgets(forceDefaultStackIfUnset: true);
         _configStore.Save(_config);
@@ -417,8 +428,19 @@ public sealed class WidgetManager : IDisposable
         _settingsWindow.Show();
     }
 
-    public string ProtectCalendarPassword(string plaintext)
+    public string ProtectCredential(string plaintext)
         => _credentialProtector.Protect(plaintext);
+
+    private Task<LyricsResult> FindLyricsAsync(LyricsTrack track, CancellationToken ct)
+    {
+        var dataFolder = Path.GetDirectoryName(_configStore.ConfigPath) ?? AppContext.BaseDirectory;
+        var protectedKey = _config.Media.ProtectedLyricsApiKeyBase64;
+        return Task.Run(() =>
+        {
+            var key = string.IsNullOrWhiteSpace(protectedKey) ? null : _credentialProtector.Unprotect(protectedKey);
+            return _lyricsLookup.FindAsync(track, Path.Combine(dataFolder, "lyrics"), key, ct);
+        }, ct);
+    }
 
     public Task<CalendarDiscoveryResult> TestIcloudCalendarAsync(
         string appleId,
@@ -472,7 +494,7 @@ public sealed class WidgetManager : IDisposable
     }
 
     public Task<IReadOnlyList<WirelessDiagnosticEntry>> DiagnoseWirelessAsync(CancellationToken ct = default)
-        => _batteryAggregator.DiagnoseAllAsync(ct);
+        => Task.Run(() => _batteryAggregator.DiagnoseAllAsync(ct), ct);
 
     public Task<IReadOnlyList<GeoCityResult>> SearchWeatherCityAsync(string query, AppLanguage language, CancellationToken ct = default)
         => _weatherProvider.SearchCityAsync(query, language, ct);
@@ -496,7 +518,6 @@ public sealed class WidgetManager : IDisposable
 
     private void ToggleBuiltInWidget(string widgetId, bool enabled)
     {
-        var wasCalendarOpen = _calendarWidget is not null;
         switch (widgetId)
         {
             case "system": _config.SystemMonitor.Enabled = enabled; break;
@@ -511,15 +532,15 @@ public sealed class WidgetManager : IDisposable
         _configStore.Save(_config);
         ReconcileAllWidgets(forceDefaultStackIfUnset: true);
         _tray.SyncState(_config);
-
-        if (widgetId == "calendar" && !wasCalendarOpen && _calendarWidget is not null)
-        {
-            _ = RefreshCalendarAsync(forceRefresh: false);
-        }
     }
 
-    private void ReconcileAllWidgets(bool forceDefaultStackIfUnset)
+    private void ReconcileAllWidgets(bool forceDefaultStackIfUnset, RefreshChanges changes = default)
     {
+        _backdropService.Invalidate();
+        var newBattery = _batteryWidget is null;
+        var newWeather = _weatherWidget is null;
+        var newArc = _sunMoonWidget is null;
+        var newCalendar = _calendarWidget is null;
         // System monitor
         if (_config.SystemMonitor.Enabled)
         {
@@ -537,16 +558,34 @@ public sealed class WidgetManager : IDisposable
         // Media widget
         if (_config.MediaWidget.Enabled)
         {
+            if (_mediaProvider is null)
+            {
+                _mediaProvider = new SmtcMediaProvider();
+                _mediaProvider.SessionChanged += OnMediaSessionChanged;
+                _ = _mediaProvider.InitializeAsync(_cts.Token);
+            }
+            var media = _mediaProvider;
             if (_mediaWidget is null)
             {
-                _mediaWidget = CreateWidget(() => new MediaWidget());
-                _mediaWidget.PreviousRequested += () => _mediaProvider.PreviousTrackAsync(_cts.Token);
-                _mediaWidget.PlayPauseRequested += () => _mediaProvider.TogglePlayPauseAsync(_cts.Token);
-                _mediaWidget.NextRequested += () => _mediaProvider.NextTrackAsync(_cts.Token);
+                _mediaWidget = CreateWidget(() => new MediaWidget(FindLyricsAsync));
+                _mediaWidget.PreviousRequested += () => media.PreviousTrackAsync(_cts.Token);
+                _mediaWidget.PlayPauseRequested += () => media.TogglePlayPauseAsync(_cts.Token);
+                _mediaWidget.NextRequested += () => media.NextTrackAsync(_cts.Token);
+                _mediaWidget.LyricsViewChanged += showLyrics =>
+                {
+                    _config.Media.ShowLyrics = showLyrics;
+                    _configStore.Save(_config);
+                };
+                _mediaWidget.LyricsSettingsRequested += () =>
+                {
+                    OpenSettings(SettingsSection.Layout);
+                    _settingsWindow?.RevealLyricsSettings();
+                };
             }
             _mediaWidget.ApplyLanguage(_config.General.Language);
             _mediaWidget.ApplyPresentation(_config.General, _config.MediaWidget);
             _mediaWidget.SetHideWhenIdle(_config.Media.HideWhenIdle);
+            _mediaWidget.ApplyLyricsView(_config.Media.ShowLyrics);
             _mediaWidget.UpdateSnapshot(_mediaProvider.Current);
             if (!_mediaWidget.IsVisible && !_mediaWidget.IsAutoHidden) _mediaWidget.Show();
         }
@@ -554,11 +593,25 @@ public sealed class WidgetManager : IDisposable
         {
             _mediaWidget.Close();
             _mediaWidget = null;
+            if (_mediaProvider is not null)
+            {
+                _mediaProvider.SessionChanged -= OnMediaSessionChanged;
+                _mediaProvider.Dispose();
+                _mediaProvider = null;
+            }
         }
 
         // Audio Control Center widget
         if (_config.AudioWidget.Enabled)
         {
+            var label = DesktopWidgets.Core.Localization.AppStrings.For(_config.General.Language).AudioSystemSounds;
+            if (_audioProvider is null)
+            {
+                _audioProvider = new Win32CoreAudioProvider();
+                _audioProvider.StateChanged += OnAudioStateChanged;
+                _audioProvider.Initialize(label);
+            }
+            else _audioProvider.SetSystemSoundsLabel(label);
             if (_audioWidget is null)
             {
                 _audioWidget = CreateWidget(() => new AudioWidget());
@@ -570,7 +623,7 @@ public sealed class WidgetManager : IDisposable
                 _audioWidget.AppVolumeChanged += _audioProvider.SetAppGroupVolume;
                 _audioWidget.AppMuteSetRequested += _audioProvider.SetAppGroupMute;
                 _audioWidget.AppMuteToggleRequested += _audioProvider.ToggleAppGroupMute;
-                _audioWidget.MixerDrawerChanged += expanded => _audioProvider.RefreshAll(includeSessions: expanded);
+                _audioWidget.MixerDrawerChanged += _ => UpdateMixerTimer();
             }
             _audioWidget.ApplyLanguage(_config.General.Language);
             _audioWidget.ApplyPresentation(_config.General, _config.AudioWidget);
@@ -581,6 +634,12 @@ public sealed class WidgetManager : IDisposable
         {
             _audioWidget.Close();
             _audioWidget = null;
+            if (_audioProvider is not null)
+            {
+                _audioProvider.StateChanged -= OnAudioStateChanged;
+                _audioProvider.Dispose();
+                _audioProvider = null;
+            }
         }
 
         // Battery widget
@@ -638,14 +697,17 @@ public sealed class WidgetManager : IDisposable
             if (_calendarWidget is null)
             {
                 _calendarWidget = CreateWidget(() => new CalendarWidget());
+                _calendarWidget.AttachCompanionServices(_pinGuard, _backdropService);
                 _calendarWidget.RefreshRequested += () => _ = RefreshCalendarAsync(forceRefresh: true);
                 _calendarWidget.OpenSettingsRequested += () => OpenSettings(SettingsSection.Calendar);
                 _calendarWidget.ViewModeChanged += OnCalendarViewModeChanged;
                 _calendarWidget.DateRangeNeeded += OnCalendarDateRangeNeeded;
+                _calendarWidget.CompanionVisibilityChanged += RefreshVisibility;
             }
             _calendarWidget.ApplyLanguage(_config.General.Language);
             _calendarWidget.ApplyCalendarConfig(_config.Calendar);
             _calendarWidget.ApplyPresentation(_config.General, _config.CalendarWidget);
+            _calendarWidget.ApplyCompanionPresentation(_config.General);
             _calendarWidget.UpdateSnapshot(_lastCalendarSnapshot ?? BuildUnconfiguredCalendarSnapshot());
             if (!_calendarWidget.IsVisible) _calendarWidget.Show();
         }
@@ -653,6 +715,7 @@ public sealed class WidgetManager : IDisposable
         {
             _calendarWidget.Close();
             _calendarWidget = null;
+            Interlocked.Increment(ref _calendarGeneration);
         }
 
         // Custom API widgets
@@ -680,6 +743,18 @@ public sealed class WidgetManager : IDisposable
         }
 
         ApplySavedOrDefaultPositions(forceDefaultStackIfUnset);
+        _batteryTimer.IsEnabled = _batteryWidget is not null;
+        if (!_batteryTimer.IsEnabled) _deviceDebounceTimer.Stop();
+        _weatherTimer.IsEnabled = _weatherWidget is not null || _sunMoonWidget is not null && _config.Weather.AutoDetectLocation;
+        _calendarSyncTimer.IsEnabled = _calendarWidget is not null &&
+            (_config.Calendar.Icloud.Enabled || _config.Calendar.Subscriptions.Any(c => c.Enabled));
+        _customApiTimer.IsEnabled = _customApiWidgets.Count > 0;
+        RefreshVisibility();
+        if ((newBattery || changes.Battery) && _batteryWidget is not null) _ = RefreshBatteryAsync();
+        if ((newWeather || changes.Weather) && _weatherWidget is not null) _ = RefreshWeatherAsync();
+        if ((newArc || changes.Weather) && _sunMoonWidget is not null) _ = RefreshSunMoonLocationAsync();
+        if ((newCalendar || changes.Calendar) && _calendarWidget is not null)
+            _ = RefreshCalendarAsync(forceRefresh: changes.Calendar);
     }
 
     private void ApplySavedOrDefaultPositions(bool computeDefaultsForUnset)
@@ -690,6 +765,7 @@ public sealed class WidgetManager : IDisposable
         var (_, primary) = openWidgets[0].GetScreenWorkAreasDip();
 
         var needDefaults = new List<(string Id, double EstimatedHeight)>();
+        var defaultHeights = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         foreach (var w in openWidgets)
         {
             var placement = GetPlacementForWidget(w.WidgetId);
@@ -698,12 +774,23 @@ public sealed class WidgetManager : IDisposable
             if (placement.Left.HasValue && placement.Top.HasValue)
             {
                 w.MoveClamped(placement.Left.Value, placement.Top.Value);
+                _restingLefts[w.WidgetId] = w.AnchorLeft;
                 _restingTops[w.WidgetId] = w.Top;
+                if (placement.RestingHeight is > 20)
+                {
+                    _restingHeights[w.WidgetId] = placement.RestingHeight.Value;
+                    _legacyHeightUnseededIds.Remove(w.WidgetId);
+                }
+                else
+                {
+                    _legacyHeightUnseededIds.Add(w.WidgetId);
+                }
             }
             else if (computeDefaultsForUnset)
             {
                 var h = w.ActualHeight > 20 ? w.ActualHeight : EstimateDefaultHeight(w.WidgetId);
                 needDefaults.Add((w.WidgetId, h));
+                defaultHeights[w.WidgetId] = Math.Round(h);
             }
         }
 
@@ -714,23 +801,107 @@ public sealed class WidgetManager : IDisposable
             {
                 if (!stack.TryGetValue(w.WidgetId, out var pos)) continue;
                 w.MoveClamped(pos.Left, pos.Top);
+                _restingLefts[w.WidgetId] = w.AnchorLeft;
                 _restingTops[w.WidgetId] = w.Top;
                 var placement = GetPlacementForWidget(w.WidgetId);
                 if (placement is not null)
                 {
-                    placement.Left = Math.Round(w.Left);
+                    placement.Left = Math.Round(w.AnchorLeft);
                     placement.Top = Math.Round(w.Top);
+                    if (defaultHeights.TryGetValue(w.WidgetId, out var estH))
+                    {
+                        placement.RestingHeight = estH;
+                        _restingHeights[w.WidgetId] = estH;
+                        _legacyHeightUnseededIds.Remove(w.WidgetId);
+                    }
                 }
             }
             _configStore.Save(_config);
         }
 
-        // Collapse any auto-hidden slots immediately for loaded windows, and re-verify once initial layout heights settle.
+        // Collapse any auto-hidden or shrunk slots immediately for loaded windows, and re-verify once initial layout heights settle.
         ReflowAllColumns(animate: false);
         if (WpfApp.Current?.Dispatcher is { HasShutdownStarted: false } disp)
         {
-            _ = disp.BeginInvoke(DispatcherPriority.Loaded, () => ReflowAllColumns(animate: false));
+            _ = disp.BeginInvoke(DispatcherPriority.Loaded, () =>
+            {
+                SeedLegacyRestingHeightsIfNeeded();
+                ReflowAllColumns(animate: false);
+            });
         }
+    }
+
+    private void SeedLegacyRestingHeightsIfNeeded()
+    {
+        if (_disposed || _legacyHeightUnseededIds.Count == 0) return;
+
+        var openWidgets = GetAllOpenWidgets();
+        if (openWidgets.Count == 0) return;
+
+        var rects = openWidgets.ToDictionary(
+            w => w.WidgetId,
+            w => w.GetLayoutRect(EstimateDefaultHeight(w.WidgetId)),
+            StringComparer.OrdinalIgnoreCase);
+
+        var configDirty = false;
+        foreach (var w in openWidgets)
+        {
+            if (!_legacyHeightUnseededIds.Contains(w.WidgetId) || w.IsAutoHidden || w.ActualHeight <= 20)
+            {
+                continue;
+            }
+
+            var roundedH = Math.Round(w.ActualHeight);
+            _restingHeights[w.WidgetId] = roundedH;
+
+            var myRect = rects[w.WidgetId];
+            var myRestingTop = _restingTops.TryGetValue(w.WidgetId, out var rt) ? rt : myRect.Top;
+            var nextCardGap = FindGapToNextRestingCardBelow(w.WidgetId, myRect, myRestingTop + roundedH, rects);
+
+            // Persist immediately unless this legacy card already sits far above the next card in the same column
+            // (for example, a Calendar card launched in CompactAgenda while Battery stayed at its old Month-view Top).
+            if (!nextCardGap.HasValue || nextCardGap.Value <= VerticalCollisionResolver.DefaultMaxContiguousStackGap)
+            {
+                var placement = GetPlacementForWidget(w.WidgetId);
+                if (placement is not null)
+                {
+                    placement.RestingHeight = roundedH;
+                    configDirty = true;
+                }
+                _legacyHeightUnseededIds.Remove(w.WidgetId);
+            }
+        }
+
+        if (configDirty)
+        {
+            _configStore.Save(_config);
+        }
+    }
+
+    private double? FindGapToNextRestingCardBelow(
+        string widgetId,
+        WidgetRect myRect,
+        double candidateBottom,
+        IReadOnlyDictionary<string, WidgetRect> allRects)
+    {
+        var myRestingTop = _restingTops.TryGetValue(widgetId, out var rt) ? rt : myRect.Top;
+        double? nearestNextTop = null;
+
+        foreach (var kv in allRects)
+        {
+            if (string.Equals(kv.Key, widgetId, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!VerticalCollisionResolver.AreInSameColumn(myRect, kv.Value)) continue;
+
+            var otherRestingTop = _restingTops.TryGetValue(kv.Key, out var ort) ? ort : kv.Value.Top;
+            if (otherRestingTop <= myRestingTop + 1.0) continue;
+
+            if (!nearestNextTop.HasValue || otherRestingTop < nearestNextTop.Value)
+            {
+                nearestNextTop = otherRestingTop;
+            }
+        }
+
+        return nearestNextTop.HasValue ? nearestNextTop.Value - candidateBottom : null;
     }
 
     private void ApplyPresentationToAllOpenWidgets()
@@ -743,6 +914,7 @@ public sealed class WidgetManager : IDisposable
                 w.ApplyPresentation(_config.General, placement);
             }
         }
+        _calendarWidget?.ApplyCompanionPresentation(_config.General);
     }
 
     private T CreateWidget<T>(Func<T> factory) where T : WidgetWindowBase
@@ -756,6 +928,10 @@ public sealed class WidgetManager : IDisposable
         widget.CardHeightChanged += OnWidgetHeightChanged;
         widget.AutoHiddenChanged += OnWidgetAutoHiddenChanged;
         widget.DeviceHardwareChanged += OnDeviceHardwareChanged;
+        widget.DisplayOffChanged += off => _scheduler.SetDisplayOff(off);
+        widget.IsVisibleChanged += (_, _) => ScheduleVisibilityCheck();
+        widget.LocationChanged += (_, _) => ScheduleVisibilityCheck();
+        widget.SizeChanged += (_, _) => ScheduleVisibilityCheck();
         return widget;
     }
 
@@ -766,15 +942,77 @@ public sealed class WidgetManager : IDisposable
 
         placement.Left = left;
         placement.Top = top;
+        _restingLefts[widgetId] = left;
         _restingTops[widgetId] = top;
+
+        var openWidgets = GetAllOpenWidgets();
+        var movedWidget = openWidgets.FirstOrDefault(w =>
+            string.Equals(w.WidgetId, widgetId, StringComparison.OrdinalIgnoreCase));
+        if (movedWidget is not null)
+        {
+            var movedRect = movedWidget.GetLayoutRect(EstimateDefaultHeight(widgetId));
+            foreach (var w in openWidgets)
+            {
+                if (w.IsAutoHidden || w.ActualHeight <= 20) continue;
+                var isMoved = ReferenceEquals(w, movedWidget);
+                var rect = isMoved ? movedRect : w.GetLayoutRect(EstimateDefaultHeight(w.WidgetId));
+                if (!isMoved && !VerticalCollisionResolver.AreInSameColumn(movedRect, rect)) continue;
+
+                var h = Math.Round(w.ActualHeight);
+                _restingHeights[w.WidgetId] = h;
+                _legacyHeightUnseededIds.Remove(w.WidgetId);
+                var targetPlacement = GetPlacementForWidget(w.WidgetId);
+                if (targetPlacement is not null)
+                {
+                    targetPlacement.RestingHeight = h;
+                }
+            }
+        }
+
         _configStore.Save(_config);
     }
 
     private void OnWidgetHeightChanged(string widgetId, double newHeight)
-        => ReflowColumnFor(widgetId, animate: true);
+    {
+        if (newHeight > 20)
+        {
+            var roundedH = Math.Round(newHeight);
+            if (!_restingHeights.TryGetValue(widgetId, out var prevResting) || prevResting <= 20)
+            {
+                _restingHeights[widgetId] = roundedH;
+            }
+            else if (_legacyHeightUnseededIds.Contains(widgetId) && roundedH > prevResting + 0.5)
+            {
+                var openWidgets = GetAllOpenWidgets();
+                var rects = openWidgets.ToDictionary(
+                    w => w.WidgetId,
+                    w => w.GetLayoutRect(EstimateDefaultHeight(w.WidgetId)),
+                    StringComparer.OrdinalIgnoreCase);
+
+                if (rects.TryGetValue(widgetId, out var myRect))
+                {
+                    var myRestingTop = _restingTops.TryGetValue(widgetId, out var rt) ? rt : myRect.Top;
+                    var gap = FindGapToNextRestingCardBelow(widgetId, myRect, myRestingTop + roundedH, rects);
+                    if (gap.HasValue && gap.Value >= -1.0 && gap.Value <= VerticalCollisionResolver.DefaultMaxContiguousStackGap)
+                    {
+                        _restingHeights[widgetId] = roundedH;
+                        _legacyHeightUnseededIds.Remove(widgetId);
+                        var placement = GetPlacementForWidget(widgetId);
+                        if (placement is not null)
+                        {
+                            placement.RestingHeight = roundedH;
+                            _configStore.Save(_config);
+                        }
+                    }
+                }
+            }
+        }
+
+        ReflowAllColumns(animate: true);
+    }
 
     private void OnWidgetAutoHiddenChanged(string widgetId, bool isAutoHidden)
-        => ReflowColumnFor(widgetId, animate: true);
+        => ReflowAllColumns(animate: true);
 
     private void ReflowAllColumns(bool animate)
     {
@@ -787,26 +1025,32 @@ public sealed class WidgetManager : IDisposable
         foreach (var w in openWidgets)
         {
             if (!visited.Add(w.WidgetId)) continue;
-            var rect = w.GetLayoutRect(EstimateDefaultHeight(w.WidgetId));
+            var rect = GetRestingColumnRect(w);
             foreach (var other in openWidgets)
             {
-                if (VerticalCollisionResolver.AreInSameColumn(rect, other.GetLayoutRect(EstimateDefaultHeight(other.WidgetId))))
+                if (VerticalCollisionResolver.AreInSameColumn(rect, GetRestingColumnRect(other)))
                 {
                     visited.Add(other.WidgetId);
                 }
             }
-            ReflowColumnFor(w.WidgetId, animate);
+            ReflowColumnFor(w, openWidgets, animate);
         }
     }
 
-    private void ReflowColumnFor(string anchorWidgetId, bool animate)
+    private WidgetRect GetRestingColumnRect(WidgetWindowBase widget)
     {
-        if (_disposed) return;
-        var openWidgets = GetAllOpenWidgets();
-        if (openWidgets.Count < 2) return;
-        if (openWidgets.Any(w => w.IsUserDragging)) return;
+        var rect = widget.GetLayoutRect(EstimateDefaultHeight(widget.WidgetId));
+        return rect with { Left = _restingLefts.GetValueOrDefault(rect.Id, rect.Left) };
+    }
 
-        var (_, primary) = openWidgets[0].GetScreenWorkAreasDip();
+    private void ReflowColumnFor(WidgetWindowBase anchor, IReadOnlyList<WidgetWindowBase> openWidgets, bool animate)
+    {
+        var (screens, primary) = anchor.GetScreenWorkAreasDip();
+        var home = GetRestingColumnRect(anchor);
+        var homeX = home.Left + home.Width / 2;
+        var homeTop = _restingTops.GetValueOrDefault(home.Id, home.Top);
+        var workArea = screens.FirstOrDefault(screen =>
+            homeX >= screen.Left && homeX < screen.Right && homeTop >= screen.Top && homeTop < screen.Bottom, primary);
         var rects = new List<WidgetRect>(openWidgets.Count);
         var hiddenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var restingHeights = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
@@ -816,26 +1060,46 @@ public sealed class WidgetManager : IDisposable
             var estH = EstimateDefaultHeight(w.WidgetId);
             var rect = w.GetLayoutRect(estH);
             rects.Add(rect);
+            _restingLefts.TryAdd(w.WidgetId, rect.Left);
             _restingTops.TryAdd(w.WidgetId, rect.Top);
 
             if (w.IsAutoHidden)
             {
                 hiddenIds.Add(w.WidgetId);
-                restingHeights[w.WidgetId] = w.LastVisibleHeight > 20 ? w.LastVisibleHeight : estH;
+                restingHeights[w.WidgetId] = _restingHeights.TryGetValue(w.WidgetId, out var savedHiddenH) && savedHiddenH > 20
+                    ? savedHiddenH
+                    : (w.LastVisibleHeight > 20 ? w.LastVisibleHeight : estH);
             }
             else
             {
-                restingHeights[w.WidgetId] = rect.Height;
+                restingHeights[w.WidgetId] = _restingHeights.TryGetValue(w.WidgetId, out var savedVisibleH) && savedVisibleH > 20
+                    ? savedVisibleH
+                    : rect.Height;
             }
         }
 
         var adjustments = VerticalCollisionResolver.Resolve(
-            anchorWidgetId,
+            anchor.WidgetId,
             rects,
             _restingTops,
-            primary,
+            workArea,
             hiddenWidgetIds: hiddenIds,
-            restingHeights: restingHeights);
+            restingHeights: restingHeights,
+            restingLefts: _restingLefts);
+
+        animate &= SystemParameters.ClientAreaAnimation;
+        var changesColumn = adjustments.Any(adjustment => adjustment.NewLeft.HasValue);
+        var occupied = new List<WidgetRect>();
+        if (animate && changesColumn)
+        {
+            var destinations = adjustments.ToDictionary(adjustment => adjustment.WidgetId, StringComparer.OrdinalIgnoreCase);
+            foreach (var rect in rects.Where(rect => !hiddenIds.Contains(rect.Id)))
+            {
+                occupied.Add(destinations.TryGetValue(rect.Id, out var destination)
+                    ? rect with { Left = destination.NewLeft ?? rect.Left, Top = destination.NewTop }
+                    : rect);
+            }
+        }
 
         foreach (var adj in adjustments)
         {
@@ -843,41 +1107,134 @@ public sealed class WidgetManager : IDisposable
                 string.Equals(w.WidgetId, adj.WidgetId, StringComparison.OrdinalIgnoreCase));
             if (target is null) continue;
 
-            if (animate && target.IsVisible)
+            var layout = target.GetLayoutRect();
+            var left = adj.NewLeft ?? layout.Left;
+            var inOverflowColumn = Math.Abs(left - _restingLefts.GetValueOrDefault(layout.Id, left)) >= 0.5;
+            if (animate && target.IsVisible && (adj.NewLeft.HasValue || changesColumn && inOverflowColumn))
+            {
+                var current = target.GetCurrentRect();
+                var destination = current with { Left = left, Top = adj.NewTop };
+                var neighbors = occupied.Where(rect => !string.Equals(rect.Id, current.Id, StringComparison.OrdinalIgnoreCase)).ToArray();
+                var start = VerticalCollisionResolver.GetColumnAnimationStart(current, destination, workArea, neighbors);
+                occupied.Add(VerticalCollisionResolver.GetMovementBounds(start, destination));
+                target.AnimateColumnMove(start, destination, useShortApproach: start != current);
+            }
+            else if (animate && !changesColumn && target.IsVisible)
             {
                 target.AnimateTopTo(adj.NewTop);
             }
             else
             {
-                target.MoveClamped(target.Left, adj.NewTop);
+                target.MoveClamped(left, adj.NewTop);
             }
+        }
+    }
+
+    private void ScheduleVisibilityCheck()
+    {
+        // WinEvent callbacks run on the thread that installed the hook (our dispatcher).
+        if (!_disposed && !_visibilityTimer.IsEnabled) _visibilityTimer.Start();
+    }
+
+    private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
+    {
+        if (_disposed || e.Reason is not (SessionSwitchReason.SessionLock or SessionSwitchReason.SessionUnlock)) return;
+        WpfApp.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            if (!_disposed) _scheduler.SetSessionLocked(e.Reason == SessionSwitchReason.SessionLock);
+        });
+    }
+
+    private void OnPauseChanged(object? sender, bool paused)
+    {
+        RefreshVisibility();
+        if (paused || _disposed) return;
+        if (_batteryDue) _ = RefreshBatteryAsync();
+        if (_weatherDue) _ = _weatherWidget is null ? RefreshSunMoonLocationAsync() : RefreshWeatherAsync();
+        if (_calendarDue) _ = RefreshCalendarAsync(false);
+        if (_customApiTimer.IsEnabled) _ = RefreshDueCustomApisAsync(false);
+        _batteryDue = _weatherDue = _calendarDue = false;
+    }
+
+    private void UpdateMixerTimer()
+    {
+        var active = !_scheduler.IsPaused && _audioWidget is { IsMixerExpanded: true, IsOccluded: false, IsVisible: true };
+        if (_audioSessionTimer.IsEnabled == active) return;
+        _audioSessionTimer.IsEnabled = active;
+        _audioProvider?.RefreshAll(active);
+    }
+
+    private void RefreshVisibility()
+    {
+        if (_disposed) return;
+        var cards = GetAllOpenWidgets();
+        if (_calendarWidget is not null && !_calendarWidget.SideDetailWindow.IsAutoHidden && _calendarWidget.SideDetailWindow.IsVisible)
+        {
+            cards.Add(_calendarWidget.SideDetailWindow);
+        }
+        var paused = _scheduler.IsPaused;
+        var covered = paused ? [] : WidgetOcclusionDetector.FindCovered(
+            cards.Where(w => w.IsVisible && !w.IsAutoHidden).Select(w => w.WindowHandle));
+        bool changed = false;
+        foreach (var card in cards)
+        {
+            var hidden = paused || (!card.IsUserDragging && covered.Contains(card.WindowHandle));
+            if (card.IsOccluded == hidden) continue;
+            changed = true;
+            card.SetOccluded(hidden);
+            if (hidden) continue;
+            if (card == _mediaWidget && _mediaProvider is not null)
+            {
+                _mediaWidget.UpdateSnapshot(_mediaProvider.Current);
+                _mediaWidget.TickInterpolatedProgress();
+            }
+            if (card == _audioWidget && _audioProvider is not null) _audioWidget.UpdateSnapshot(_audioProvider.Current);
+            if (card == _batteryWidget)
+                _batteryWidget.UpdateDevices(_lastBatteryDevices, _config.Battery.LowBatteryThreshold, _config.Battery.HideWhenEmpty);
+            if (card == _calendarWidget) _calendarWidget.RefreshClock(DateTimeOffset.Now);
+            if (card == _sunMoonWidget) RefreshSunMoonDisplay();
+        }
+
+        bool sample = _systemWidget is { IsVisible: true, IsOccluded: false };
+        var startSample = sample && !_sampleMetrics;
+        _sampleMetrics = sample;
+        _systemMetricsProvider.SetPaused(!sample);
+        if (startSample) SampleAndPushSystemMetrics();
+        _tickProgress = _mediaWidget is { IsVisible: true, IsOccluded: false };
+        _mediaWidget?.UpdateLyricsClock();
+        _calendarClockTimer.IsEnabled = _calendarWidget is { IsVisible: true, IsOccluded: false };
+        _sunMoonTimer.IsEnabled = _sunMoonWidget is { IsVisible: true, IsOccluded: false };
+        UpdateMixerTimer();
+
+        var run = !paused && _config.General.BackdropMode == GlassBackdropMode.CrystalLiquid &&
+            cards.Any(w => w.NeedsBackdrop);
+        if (changed || run != _backdropTimer.IsEnabled)
+        {
+            _backdropService.Invalidate();
+            _backdropTimer.IsEnabled = run;
+            if (run) OnBackdropTimerTick(this, EventArgs.Empty);
         }
     }
 
     private void OnBackdropTimerTick(object? sender, EventArgs e)
     {
-        if (_disposed || _scheduler.IsPaused) return;
-        if (_config.General.BackdropMode != GlassBackdropMode.CrystalLiquid) return;
-
-        var anyInteractive = GetAllOpenWidgets().Any(w => w.IsInteractiveActive);
-        var desiredMs = anyInteractive ? 66 : 125;
-        if ((int)_backdropTimer.Interval.TotalMilliseconds != desiredMs)
+        if (_disposed || _scheduler.IsPaused || _config.General.BackdropMode != GlassBackdropMode.CrystalLiquid) return;
+        var cards = GetAllOpenWidgets();
+        if (_calendarWidget is not null && !_calendarWidget.SideDetailWindow.IsAutoHidden && _calendarWidget.SideDetailWindow.IsVisible)
         {
-            _backdropTimer.Interval = TimeSpan.FromMilliseconds(desiredMs);
+            cards.Add(_calendarWidget.SideDetailWindow);
         }
-
-        _backdropService.RequestCaptureAsync(action =>
-        {
-            if (!_disposed && WpfApp.Current?.Dispatcher is { HasShutdownStarted: false } disp)
-            {
-                disp.BeginInvoke(DispatcherPriority.Background, action);
-            }
-        });
+        cards.RemoveAll(w => !w.NeedsBackdrop);
+        if (cards.Count == 0) return;
+        var desiredMs = cards.Any(w => w.IsInteractiveActive) ? 66 : 125;
+        if ((int)_backdropTimer.Interval.TotalMilliseconds != desiredMs)
+            _backdropTimer.Interval = TimeSpan.FromMilliseconds(desiredMs);
+        _ = _backdropService.RequestCaptureAsync(cards);
     }
 
     private void OnDeviceHardwareChanged()
     {
-        if (_disposed) return;
+        if (_disposed || _batteryWidget is null) return;
         _deviceDebounceTimer.Stop();
         _deviceDebounceTimer.Start();
     }
@@ -895,14 +1252,14 @@ public sealed class WidgetManager : IDisposable
         {
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
             {
-                if (_scheduler.IsPaused) continue;
+                if (_scheduler.IsPaused || (!_sampleMetrics && !_tickProgress)) continue;
 
                 tickCounter++;
                 var interval = Math.Clamp(Volatile.Read(ref _metricsIntervalSeconds), 1, 10);
                 var sampleSystemNow = (tickCounter % interval) == 0;
 
                 SystemMetricsSnapshot? snap = null;
-                if (sampleSystemNow && _systemWidget is not null)
+                if (sampleSystemNow && _sampleMetrics)
                 {
                     try
                     {
@@ -918,11 +1275,11 @@ public sealed class WidgetManager : IDisposable
                 {
                     _ = disp.BeginInvoke(DispatcherPriority.Normal, () =>
                     {
-                        if (snap is not null)
+                        if (snap is not null && _sampleMetrics)
                         {
                             _systemWidget?.UpdateSnapshot(snap);
                         }
-                        _mediaWidget?.TickInterpolatedProgress();
+                        if (_tickProgress) _mediaWidget?.TickInterpolatedProgress();
                     });
                 }
             }
@@ -937,12 +1294,12 @@ public sealed class WidgetManager : IDisposable
     private void OnFullscreenTimerTick(object? sender, EventArgs e)
     {
         var isFull = _fullscreenDetector.IsFullscreenActive();
-        _scheduler.UpdateFullscreenState(isFull);
+        if (!_scheduler.UpdateFullscreenState(isFull)) RefreshVisibility();
     }
 
     private void SampleAndPushSystemMetrics()
     {
-        if (_systemWidget is null) return;
+        if (!_sampleMetrics) return;
         _ = Task.Run(() =>
         {
             try
@@ -960,26 +1317,43 @@ public sealed class WidgetManager : IDisposable
     private void OnMediaSessionChanged(object? sender, MediaSessionSnapshot snapshot)
     {
         if (_disposed) return;
-        WpfApp.Current?.Dispatcher.BeginInvoke(() => _mediaWidget?.UpdateSnapshot(snapshot));
+        WpfApp.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            if (!ReferenceEquals(sender, _mediaProvider) || _mediaWidget is null || _scheduler.IsPaused) return;
+            var shouldHide = _config.Media.HideWhenIdle && !snapshot.HasSession;
+            if (!_mediaWidget.IsOccluded || _mediaWidget.IsAutoHidden != shouldHide)
+                _mediaWidget.UpdateSnapshot(snapshot);
+        });
     }
 
     private void OnAudioStateChanged(object? sender, AudioStateSnapshot snapshot)
     {
         if (_disposed) return;
-        WpfApp.Current?.Dispatcher.BeginInvoke(() => _audioWidget?.UpdateSnapshot(snapshot));
+        WpfApp.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            if (ReferenceEquals(sender, _audioProvider) && !_scheduler.IsPaused && _audioWidget?.IsOccluded == false)
+                _audioWidget.UpdateSnapshot(snapshot);
+        });
     }
 
     private async Task RefreshBatteryAsync()
     {
-        if (_disposed || _scheduler.IsPaused) return;
-        if (Interlocked.CompareExchange(ref _isQueryingBattery, 1, 0) != 0) return;
+        if (_disposed || _batteryWidget is null) return;
+        if (_scheduler.IsPaused) { _batteryDue = true; return; }
+        if (_isQueryingBattery) { _batteryPending = true; return; }
+        _isQueryingBattery = true;
 
         try
         {
-            var devices = await _batteryAggregator.QueryAllAsync(_config.Battery, _cts.Token).ConfigureAwait(false);
+            // Several HID/PnP providers scan synchronously before returning a Task.
+            var config = _config.Battery;
+            var token = _cts.Token;
+            var devices = await Task.Run(() => _batteryAggregator.QueryAllAsync(config, token), token);
+            if (_disposed || _batteryWidget is null || _batteryPending) return;
             _lastBatteryDevices = devices;
-            WpfApp.Current?.Dispatcher.BeginInvoke(() =>
-                _batteryWidget?.UpdateDevices(devices, _config.Battery.LowBatteryThreshold, _config.Battery.HideWhenEmpty));
+            var shouldHide = _config.Battery.HideWhenEmpty && devices.Count == 0;
+            if (!_batteryWidget.IsOccluded || _batteryWidget.IsAutoHidden != shouldHide)
+                _batteryWidget.UpdateDevices(devices, _config.Battery.LowBatteryThreshold, _config.Battery.HideWhenEmpty);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -988,7 +1362,12 @@ public sealed class WidgetManager : IDisposable
         }
         finally
         {
-            Interlocked.Exchange(ref _isQueryingBattery, 0);
+            _isQueryingBattery = false;
+            if (_batteryPending)
+            {
+                _batteryPending = false;
+                _ = RefreshBatteryAsync();
+            }
         }
     }
 
@@ -996,7 +1375,7 @@ public sealed class WidgetManager : IDisposable
     {
         _systemWidget?.ApplyLanguage(language);
         _mediaWidget?.ApplyLanguage(language);
-        _audioProvider.SetSystemSoundsLabel(DesktopWidgets.Core.Localization.AppStrings.For(language).AudioSystemSounds);
+        _audioProvider?.SetSystemSoundsLabel(DesktopWidgets.Core.Localization.AppStrings.For(language).AudioSystemSounds);
         _audioWidget?.ApplyLanguage(language);
         _batteryWidget?.ApplyLanguage(language);
         _weatherWidget?.ApplyLanguage(language);
@@ -1087,6 +1466,7 @@ public sealed class WidgetManager : IDisposable
     private async Task RefreshSunMoonLocationAsync()
     {
         if (_disposed || _sunMoonWidget is null) return;
+        if (_scheduler.IsPaused) { _weatherDue = true; return; }
         try
         {
             await EnsureAutoLocationUpdatedAsync().ConfigureAwait(false);
@@ -1102,6 +1482,7 @@ public sealed class WidgetManager : IDisposable
     private async Task RefreshWeatherAsync()
     {
         if (_disposed || _weatherWidget is null) return;
+        if (_scheduler.IsPaused) { _weatherDue = true; return; }
         if (Interlocked.CompareExchange(ref _isQueryingWeather, 1, 0) != 0) return;
 
         try
@@ -1178,6 +1559,8 @@ public sealed class WidgetManager : IDisposable
         {
             ApplySavedOrDefaultPositions(computeDefaultsForUnset: false);
             _pinGuard.ReassertAll();
+            _backdropService.Invalidate();
+            RefreshVisibility();
         });
     }
 
@@ -1256,7 +1639,8 @@ public sealed class WidgetManager : IDisposable
     private async Task RefreshCalendarAsync(bool forceRefresh)
     {
         if (_disposed || _calendarWidget is null) return;
-        if (!forceRefresh && (_scheduler.IsPaused || Volatile.Read(ref _calendarAuthPaused)))
+        if (!forceRefresh && _scheduler.IsPaused) { _calendarDue = true; return; }
+        if (!forceRefresh && Volatile.Read(ref _calendarAuthPaused))
         {
             return;
         }
@@ -1467,15 +1851,15 @@ public sealed class WidgetManager : IDisposable
         return null;
     }
 
-    private static double EstimateDefaultHeight(string widgetId) => widgetId switch
+    private double EstimateDefaultHeight(string widgetId) => widgetId switch
     {
         "system" => 158,
-        "media" => 96,
+        "media" => _config.Media.ShowLyrics ? 270 : 96,
         "audio" => 112,
         "battery" => 112,
         "weather" => 148,
         "sunmoon" => 148,
-        "calendar" => 196,
+        "calendar" => _config.Calendar.DefaultViewMode == CalendarViewMode.CompactAgenda ? 148 : 272,
         _ => 120
     };
 
@@ -1485,6 +1869,10 @@ public sealed class WidgetManager : IDisposable
         _disposed = true;
 
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemEvents.SessionSwitch -= OnSessionSwitch;
+        _pinGuard.VisibilityChanged -= ScheduleVisibilityCheck;
+        _scheduler.PauseStateChanged -= OnPauseChanged;
+        _visibilityTimer.Stop();
         _cts.Cancel();
 
         _backdropTimer.Stop();
@@ -1507,8 +1895,8 @@ public sealed class WidgetManager : IDisposable
         _tray.Dispose();
         _pinGuard.Dispose();
         _backdropService.Dispose();
-        _mediaProvider.Dispose();
-        _audioProvider.Dispose();
+        _mediaProvider?.Dispose();
+        _audioProvider?.Dispose();
         _systemMetricsProvider.Dispose();
         _calendarSyncService.Dispose();
         _locationGate.Dispose();

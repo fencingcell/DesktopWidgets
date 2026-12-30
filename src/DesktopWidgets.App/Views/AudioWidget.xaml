@@ -4,55 +4,24 @@
                         xmlns:local="clr-namespace:DesktopWidgets.App.Views"
                         Title="AudioWidget">
     <local:WidgetWindowBase.Resources>
-        <!-- Compact dark scrollbar for per-app mixer overflow -->
-        <Style x:Key="SlimDrawerScrollBarStyle" TargetType="ScrollBar">
-            <Setter Property="Width" Value="5" />
-            <Setter Property="MinWidth" Value="5" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="ScrollBar">
-                        <Grid Background="Transparent" Margin="0,2">
-                            <Track x:Name="PART_Track" IsDirectionReversed="True">
-                                <Track.DecreaseRepeatButton>
-                                    <RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False" />
-                                </Track.DecreaseRepeatButton>
-                                <Track.Thumb>
-                                    <Thumb>
-                                        <Thumb.Template>
-                                            <ControlTemplate TargetType="Thumb">
-                                                <Border CornerRadius="2.5" Background="#48FFFFFF" />
-                                            </ControlTemplate>
-                                        </Thumb.Template>
-                                    </Thumb>
-                                </Track.Thumb>
-                                <Track.IncreaseRepeatButton>
-                                    <RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False" />
-                                </Track.IncreaseRepeatButton>
-                            </Track>
-                        </Grid>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <!-- Compact pill toggle button for header device/mic/mixer actions -->
+        <!-- Concentric capsule button for output device selector & device switcher rows -->
         <Style x:Key="AudioPillButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="#1EFFFFFF" />
-            <Setter Property="BorderBrush" Value="#30FFFFFF" />
+            <Setter Property="Background" Value="{DynamicResource GlassButtonBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource GlassButtonBorderBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
-            <Setter Property="BorderThickness" Value="0.8" />
+            <Setter Property="BorderThickness" Value="0.85" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Focusable" Value="False" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="Bd"
-                                CornerRadius="9"
+                                CornerRadius="{DynamicResource InnerPillCornerRadius}"
                                 Background="{TemplateBinding Background}"
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
                                 Padding="{TemplateBinding Padding}"
+                                RenderTransformOrigin="0.5,0.5"
                                 SnapsToDevicePixels="True">
                             <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="Center" />
@@ -63,6 +32,52 @@
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonPressedBrush}" />
+                                <Setter TargetName="Bd" Property="RenderTransform">
+                                    <Setter.Value>
+                                        <ScaleTransform ScaleX="0.92" ScaleY="0.92" />
+                                    </Setter.Value>
+                                </Setter>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.38" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Apple Control Center circular glass icon button (Mic / Mixer) -->
+        <Style x:Key="AudioCircleButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource GlassButtonBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource GlassButtonBorderBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+            <Setter Property="BorderThickness" Value="0.85" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                CornerRadius="14"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                RenderTransformOrigin="0.5,0.5"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonHoverBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ButtonPressedBrush}" />
+                                <Setter TargetName="Bd" Property="RenderTransform">
+                                    <Setter.Value>
+                                        <ScaleTransform ScaleX="0.90" ScaleY="0.90" />
+                                    </Setter.Value>
+                                </Setter>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.38" />
@@ -84,13 +99,13 @@
             <!-- Top luminous caustic edge lip -->
             <Border VerticalAlignment="Top"
                     Height="1"
-                    Margin="16,0"
+                    Margin="18,0"
                     Background="{DynamicResource TopCausticBrush}"
                     IsHitTestVisible="False" />
 
-            <StackPanel Margin="14,12">
-                <!-- Header row: current device pill + mic mute toggle + app mixer toggle -->
-                <Grid Margin="0,0,0,10">
+            <StackPanel Margin="{StaticResource WidgetContentMargin}">
+                <!-- Header row: concentric device pill + circular mic mute toggle + circular app mixer toggle -->
+                <Grid Margin="{StaticResource WidgetActionHeaderMargin}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -102,7 +117,7 @@
                             Grid.Column="0"
                             Height="28"
                             Padding="8,0"
-                            Margin="0,0,6,0"
+                            Margin="0,0,4,0"
                             HorizontalContentAlignment="Stretch"
                             Style="{StaticResource AudioPillButtonStyle}"
                             Click="OnDeviceDrawerToggleClick">
@@ -117,7 +132,7 @@
                                   Grid.Column="0"
                                   Width="13"
                                   Height="13"
-                                  Margin="0,0,6,0"
+                                  Margin="0,0,4,0"
                                   Stretch="Uniform"
                                   Fill="{DynamicResource AccentBrush}"
                                   VerticalAlignment="Center" />
@@ -156,8 +171,8 @@
                             Grid.Column="1"
                             Width="28"
                             Height="28"
-                            Margin="0,0,5,0"
-                            Style="{StaticResource AudioPillButtonStyle}"
+                            Margin="0,0,4,0"
+                            Style="{StaticResource AudioCircleButtonStyle}"
                             Click="OnMicToggleClick">
                         <Grid Width="13" Height="13">
                             <Path x:Name="MicIconPath"
@@ -167,7 +182,7 @@
                                   Fill="{DynamicResource SecondaryTextBrush}"
                                   Data="M6,0 C7.38,0 8.5,1.12 8.5,2.5 L8.5,6.2 C8.5,7.58 7.38,8.7 6,8.7 C4.62,8.7 3.5,7.58 3.5,6.2 L3.5,2.5 C3.5,1.12 4.62,0 6,0 Z M2.2,5.8 C2.6,5.8 2.9,6.1 2.9,6.5 C2.9,8.2 4.3,9.6 6,9.6 C7.7,9.6 9.1,8.2 9.1,6.5 C9.1,6.1 9.4,5.8 9.8,5.8 C10.2,5.8 10.5,6.1 10.5,6.5 C10.5,8.75 8.8,10.6 6.7,10.94 L6.7,12.3 C6.7,12.7 6.4,13 6,13 C5.6,13 5.3,12.7 5.3,12.3 L5.3,10.94 C3.2,10.6 1.5,8.75 1.5,6.5 C1.5,6.1 1.8,5.8 2.2,5.8 Z" />
                             <Path x:Name="MicSlashPath"
-                                  Stroke="#FB7185"
+                                  Stroke="{DynamicResource DangerBrush}"
                                   StrokeThickness="1.7"
                                   StrokeStartLineCap="Round"
                                   StrokeEndLineCap="Round"
@@ -181,7 +196,7 @@
                             Grid.Column="2"
                             Width="28"
                             Height="28"
-                            Style="{StaticResource AudioPillButtonStyle}"
+                            Style="{StaticResource AudioCircleButtonStyle}"
                             Click="OnMixerDrawerToggleClick">
                         <Path x:Name="MixerIconPath"
                               Width="13"
@@ -198,7 +213,7 @@
                 <!-- Master volume recessed pill (wheel anywhere adjusts master volume) -->
                 <Border x:Name="MasterVolumePill"
                         Style="{StaticResource InnerGlassPillStyle}"
-                        Padding="6,6,10,6"
+                        Padding="8"
                         PreviewMouseWheel="OnMasterPillPreviewWheel">
                     <Grid>
                         <Grid.ColumnDefinitions>
@@ -225,7 +240,7 @@
 
                         <local:LiquidVolumeSlider x:Name="MasterSlider"
                                                   Grid.Column="1"
-                                                  Margin="5,0,8,0"
+                                                  Margin="4,0,8,0"
                                                   VerticalAlignment="Center" />
 
                         <TextBlock x:Name="MasterPercentText"
@@ -252,7 +267,7 @@
                                    Text="输出设备"
                                    FontSize="10.5"
                                    FontWeight="SemiBold"
-                                   Margin="4,0,0,6"
+                                   Margin="4,0,0,8"
                                    Style="{StaticResource TabularBodyTextStyle}"
                                    Foreground="{DynamicResource MutedTextBrush}" />
                         <ScrollViewer MaxHeight="185"
@@ -260,7 +275,7 @@
                                       HorizontalScrollBarVisibility="Disabled"
                                       local:WidgetWindowBase.IsInteractiveControl="True">
                             <ScrollViewer.Resources>
-                                <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimDrawerScrollBarStyle}" />
+                                <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimWidgetScrollBarStyle}" />
                             </ScrollViewer.Resources>
                             <StackPanel x:Name="DevicesListPanel" />
                         </ScrollViewer>
@@ -278,14 +293,15 @@
                                    Text="应用音量"
                                    FontSize="10.5"
                                    FontWeight="SemiBold"
-                                   Margin="4,0,0,6"
+                                   Margin="4,0,0,8"
                                    Style="{StaticResource TabularBodyTextStyle}"
                                    Foreground="{DynamicResource MutedTextBrush}" />
 
                         <TextBlock x:Name="NoAppsText"
                                    Text="当前没有发声中的应用"
                                    FontSize="11"
-                                   HorizontalAlignment="Center"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
                                    Margin="0,8"
                                    Style="{StaticResource TabularBodyTextStyle}"
                                    Foreground="{DynamicResource MutedTextBrush}"
@@ -297,7 +313,7 @@
                                       HorizontalScrollBarVisibility="Disabled"
                                       local:WidgetWindowBase.IsInteractiveControl="True">
                             <ScrollViewer.Resources>
-                                <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimDrawerScrollBarStyle}" />
+                                <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimWidgetScrollBarStyle}" />
                             </ScrollViewer.Resources>
                             <StackPanel x:Name="MixerRowsPanel" />
                         </ScrollViewer>

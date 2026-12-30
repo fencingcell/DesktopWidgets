@@ -29,6 +29,7 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.True(File.Exists(path));
         Assert.Equal(GeneralConfig.DefaultCardWidth, cfg.General.CardWidth);
         Assert.Equal(WidgetTheme.LiquidGlass, cfg.General.Theme);
+        Assert.Equal(SettingsAppearance.System, cfg.General.SettingsAppearance);
         Assert.Equal(GlassBackdropMode.CrystalLiquid, cfg.General.BackdropMode);
         Assert.Equal(0.14, cfg.General.Opacity);
         Assert.False(cfg.General.LayoutLocked);
@@ -49,6 +50,42 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.True(cfg.Weather.AutoDetectLocation);
     }
 
+    [Theory]
+    [InlineData(SettingsAppearance.System)]
+    [InlineData(SettingsAppearance.Light)]
+    [InlineData(SettingsAppearance.Dark)]
+    public void SettingsAppearance_PersistsIndependentlyOfWidgetTheme(SettingsAppearance appearance)
+    {
+        var path = Path.Combine(_tempDir, "config.json");
+        var store = new ConfigStore(path);
+        var cfg = AppConfig.CreateDefault();
+        cfg.General.SettingsAppearance = appearance;
+        cfg.General.Theme = WidgetTheme.DarkFrost;
+
+        store.Save(cfg);
+        var reloaded = store.Load();
+
+        Assert.Equal(appearance, reloaded.General.SettingsAppearance);
+        Assert.Equal(WidgetTheme.DarkFrost, reloaded.General.Theme);
+    }
+
+    [Fact]
+    public void SettingsAppearance_UsesSystemForOldOrInvalidConfiguration()
+    {
+        var path = Path.Combine(_tempDir, "config.json");
+        var store = new ConfigStore(path);
+        File.WriteAllText(path, """{"General":{"ConfigVersion":3,"Theme":"DarkFrost","CardWidth":320}}""");
+
+        var cfg = store.Load();
+        Assert.Equal(SettingsAppearance.System, cfg.General.SettingsAppearance);
+        Assert.Equal(320.0, cfg.General.CardWidth);
+        Assert.Equal(WidgetTheme.DarkFrost, cfg.General.Theme);
+
+        cfg.General.SettingsAppearance = (SettingsAppearance)999;
+        cfg.Normalize();
+        Assert.Equal(SettingsAppearance.System, cfg.General.SettingsAppearance);
+    }
+
     [Fact]
     public void SaveAndLoad_NormalizesOutOfRangeValues()
     {
@@ -67,7 +104,7 @@ public sealed class ConfigStoreTests : IDisposable
         {
             Id = "",
             Name = "  ",
-            Url = "  webcal://example.com/holidays.ics  ",
+            Url = "  webcal://calendar.example.com/holidays.ics  ",
             ColorHex = "invalid"
         });
 
@@ -85,7 +122,7 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Single(reloaded.Calendar.Subscriptions);
         Assert.False(string.IsNullOrWhiteSpace(reloaded.Calendar.Subscriptions[0].Id));
         Assert.Equal("ICS Calendar", reloaded.Calendar.Subscriptions[0].Name);
-        Assert.Equal("webcal://example.com/holidays.ics", reloaded.Calendar.Subscriptions[0].Url);
+        Assert.Equal("webcal://calendar.example.com/holidays.ics", reloaded.Calendar.Subscriptions[0].Url);
         Assert.Equal("#38BDF8", reloaded.Calendar.Subscriptions[0].ColorHex);
     }
 
@@ -176,14 +213,14 @@ public sealed class ConfigStoreTests : IDisposable
         var cfg = AppConfig.CreateDefault();
         cfg.Calendar.RefreshMinutes = 999;
         cfg.Calendar.UpcomingDays = 0;
-        cfg.Calendar.Icloud.AppleId = "  user@icloud.com  ";
-        cfg.Calendar.Icloud.CachedPrincipalUrl = "  https://caldav.icloud.com/123/principal/  ";
-        cfg.Calendar.Icloud.CachedCalendarHomeUrl = "  https://p01-caldav.icloud.com/123/calendars/  ";
+        cfg.Calendar.Icloud.AppleId = "  calendar-user-1@example.com  ";
+        cfg.Calendar.Icloud.CachedPrincipalUrl = "  https://calendar.example.com/123/principal/  ";
+        cfg.Calendar.Icloud.CachedCalendarHomeUrl = "  https://calendar.example.com/123/calendars/  ";
         cfg.Calendar.Icloud.DisabledCalendarIds = ["  cal-a ", "CAL-A", "", "  ", "cal-b"];
         cfg.Calendar.Subscriptions =
         [
-            new IcsSubscriptionConfig { Id = " dup ", Name = " Work ", Url = " https://a.test/1.ics ", ColorHex = "#10B981" },
-            new IcsSubscriptionConfig { Id = "DUP", Name = "Personal", Url = "https://b.test/2.ics", ColorHex = "#F59E0B" }
+            new IcsSubscriptionConfig { Id = " dup ", Name = " Work ", Url = " https://calendar.example.com/1.ics ", ColorHex = "#10B981" },
+            new IcsSubscriptionConfig { Id = "DUP", Name = "Personal", Url = "https://calendar.example.com/2.ics", ColorHex = "#F59E0B" }
         ];
 
         store.Save(cfg);
@@ -191,16 +228,16 @@ public sealed class ConfigStoreTests : IDisposable
 
         Assert.Equal(120, reloaded.Calendar.RefreshMinutes);
         Assert.Equal(1, reloaded.Calendar.UpcomingDays);
-        Assert.Equal("user@icloud.com", reloaded.Calendar.Icloud.AppleId);
-        Assert.Equal("https://caldav.icloud.com/123/principal/", reloaded.Calendar.Icloud.CachedPrincipalUrl);
-        Assert.Equal("https://p01-caldav.icloud.com/123/calendars/", reloaded.Calendar.Icloud.CachedCalendarHomeUrl);
+        Assert.Equal("calendar-user-1@example.com", reloaded.Calendar.Icloud.AppleId);
+        Assert.Equal("https://calendar.example.com/123/principal/", reloaded.Calendar.Icloud.CachedPrincipalUrl);
+        Assert.Equal("https://calendar.example.com/123/calendars/", reloaded.Calendar.Icloud.CachedCalendarHomeUrl);
         Assert.Equal(["cal-a", "cal-b"], reloaded.Calendar.Icloud.DisabledCalendarIds);
         Assert.Equal(2, reloaded.Calendar.Subscriptions.Count);
         Assert.Equal("dup", reloaded.Calendar.Subscriptions[0].Id);
         Assert.NotEqual("DUP", reloaded.Calendar.Subscriptions[1].Id, StringComparer.OrdinalIgnoreCase);
         Assert.False(string.IsNullOrWhiteSpace(reloaded.Calendar.Subscriptions[1].Id));
         Assert.Equal("Work", reloaded.Calendar.Subscriptions[0].Name);
-        Assert.Equal("https://a.test/1.ics", reloaded.Calendar.Subscriptions[0].Url);
+        Assert.Equal("https://calendar.example.com/1.ics", reloaded.Calendar.Subscriptions[0].Url);
         Assert.Equal("#10B981", reloaded.Calendar.Subscriptions[0].ColorHex);
     }
 }

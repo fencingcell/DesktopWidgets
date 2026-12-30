@@ -6,10 +6,11 @@
     <Border x:Name="CardRootBorder" Style="{StaticResource CardRootBorderStyle}">
         <Grid>
             <Border CornerRadius="{DynamicResource CardInnerCornerRadius}" Background="{StaticResource LiquidLensSheenBrush}" IsHitTestVisible="False" />
-            <Border VerticalAlignment="Top" Height="1" Margin="16,0" Background="{DynamicResource TopCausticBrush}" IsHitTestVisible="False" />
+            <Border VerticalAlignment="Top" Height="1" Margin="18,0" Background="{StaticResource TopCausticBrush}" IsHitTestVisible="False" />
 
-            <StackPanel Margin="14,12">
-                <Grid Margin="0,0,0,8">
+            <!-- Apple HIG grouped list: uniform 12px outer margin + single concentric well with hairline row dividers -->
+            <StackPanel Margin="{StaticResource WidgetContentMargin}">
+                <Grid Margin="{StaticResource WidgetHeaderMargin}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -18,22 +19,24 @@
                     <TextBlock x:Name="TitleText"
                                Grid.Column="0"
                                Text="API"
-                               Style="{StaticResource PrimaryValueTextStyle}"
-                               FontSize="12" />
+                               Style="{StaticResource WidgetTitleStyle}"
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               FontSize="12"
+                               VerticalAlignment="Center" />
 
                     <Border Grid.Column="1"
-                            CornerRadius="8"
+                            CornerRadius="{DynamicResource MicroBadgeCornerRadius}"
                             Background="{DynamicResource InnerPillBrush}"
                             BorderBrush="{DynamicResource InnerPillBorderBrush}"
                             BorderThickness="0.8"
-                            Padding="6,1"
+                            Padding="8,2" Margin="4,0,0,0"
                             VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse x:Name="StaleDot"
                                      Width="6"
                                      Height="6"
                                      Fill="{DynamicResource WarningBrush}"
-                                     Margin="0,0,5,0"
+                                     Margin="0,0,4,0"
                                      Visibility="Collapsed" />
                             <TextBlock x:Name="UpdatedText"
                                        Text="--:--"
@@ -44,32 +47,43 @@
                     </Border>
                 </Grid>
 
-                <ItemsControl x:Name="FieldsList">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Border Style="{StaticResource InnerGlassPillStyle}" Padding="9,6" Margin="0,0,0,5">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0"
-                                               Text="{Binding Label}"
-                                               FontSize="11"
-                                               TextTrimming="CharacterEllipsis"
-                                               Style="{StaticResource TabularBodyTextStyle}"
-                                               Margin="0,0,8,0" />
-                                    <TextBlock Grid.Column="1"
-                                               Text="{Binding FormattedValue}"
-                                               FontSize="12"
-                                               FontWeight="SemiBold"
-                                               Style="{StaticResource TabularBodyTextStyle}"
-                                               Foreground="{DynamicResource PrimaryTextBrush}" />
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <Border Style="{StaticResource InnerGlassPillStyle}" Padding="8">
+                    <ItemsControl x:Name="FieldsList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel>
+                                    <Border Style="{StaticResource GlassHairlineDividerStyle}"
+                                            Margin="0,8"
+                                            Visibility="{Binding DividerVisibility}" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Label}"
+                                                   ToolTip="{Binding Label}"
+                                                   FontSize="11.5"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Style="{StaticResource TabularBodyTextStyle}"
+                                                   Margin="0,0,8,0"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding FormattedValue}"
+                                                   ToolTip="{Binding FormattedValue}"
+                                                   TextAlignment="Right"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   FontSize="12"
+                                                   FontWeight="SemiBold"
+                                                   Style="{StaticResource TabularBodyTextStyle}"
+                                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
             </StackPanel>
         </Grid>
     </Border>

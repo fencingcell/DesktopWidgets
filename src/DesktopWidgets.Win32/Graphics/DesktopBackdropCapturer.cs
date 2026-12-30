@@ -4,27 +4,8 @@ using DesktopWidgets.Core.Logging;
 
 namespace DesktopWidgets.Win32.Graphics;
 
-public sealed class DesktopBackdropFrame
-{
-    public byte[] BgraPixels { get; }
-    public int Width { get; }
-    public int Height { get; }
-    public int Stride { get; }
-    public int OriginX { get; }
-    public int OriginY { get; }
-    public bool IsLiveWallpaper { get; }
-
-    public DesktopBackdropFrame(byte[] bgraPixels, int width, int height, int stride, int originX, int originY, bool isLiveWallpaper)
-    {
-        BgraPixels = bgraPixels;
-        Width = width;
-        Height = height;
-        Stride = stride;
-        OriginX = originX;
-        OriginY = originY;
-        IsLiveWallpaper = isLiveWallpaper;
-    }
-}
+/// <summary>Borrowed top-down Bgr32 DIB. Valid until the owner captures again or is disposed.</summary>
+public sealed record DesktopBackdropFrame(IntPtr Pixels, int Width, int Height, int Stride, int OriginX, int OriginY);
 
 /// <summary>
 /// Captures the live desktop wallpaper layer directly beneath desktop icons (Wallpaper Engine / Progman / WorkerW)
@@ -117,7 +98,6 @@ public sealed class DesktopBackdropCapturer : IDisposable
     private IntPtr _dibBits;
     private int _dibW;
     private int _dibH;
-    private byte[]? _reusableBuffer;
     private IntPtr _cachedTargetHwnd;
     private DateTimeOffset _lastTargetLookupUtc;
     private bool _loggedTarget;
@@ -150,7 +130,7 @@ public sealed class DesktopBackdropCapturer : IDisposable
     public DesktopBackdropFrame? CaptureLiveWallpaper()
     {
         var now = DateTimeOffset.UtcNow;
-        if (_cachedTargetHwnd == IntPtr.Zero || (now - _lastTargetLookupUtc).TotalSeconds > 10)
+        if ((now - _lastTargetLookupUtc).TotalSeconds > (_cachedTargetHwnd == IntPtr.Zero ? 1 : 10))
         {
             _cachedTargetHwnd = FindWallpaperWindow();
             _lastTargetLookupUtc = now;
@@ -192,16 +172,9 @@ public sealed class DesktopBackdropCapturer : IDisposable
             return null;
         }
 
-        var byteCount = w * h * 4;
-        if (_reusableBuffer is null || _reusableBuffer.Length != byteCount)
-        {
-            _reusableBuffer = new byte[byteCount];
-        }
-
-        Marshal.Copy(_dibBits, _reusableBuffer, 0, byteCount);
-
         // Quick 24-point probe to confirm captured frame is not solid black.
-        if (IsMostlyBlack(_reusableBuffer, w, h))
+        GdiFlush();
+        if (IsMostlyBlack(_dibBits, w, h))
         {
             return null;
         }
@@ -213,7 +186,7 @@ public sealed class DesktopBackdropCapturer : IDisposable
             AppLogger.Info($"DesktopBackdropCapturer locked onto live wallpaper HWND=0x{_cachedTargetHwnd.ToInt64():X} ({cls}, {w}x{h} at {rect.Left},{rect.Top}).");
         }
 
-        return new DesktopBackdropFrame(_reusableBuffer, w, h, w * 4, rect.Left, rect.Top, isLiveWallpaper: true);
+        return new DesktopBackdropFrame(_dibBits, w, h, w * 4, rect.Left, rect.Top);
     }
 
     public static (int X, int Y, int Width, int Height) GetVirtualScreenBounds() =>
@@ -321,7 +294,10 @@ public sealed class DesktopBackdropCapturer : IDisposable
         return sb.ToString();
     }
 
-    private static bool IsMostlyBlack(byte[] bgra, int w, int h)
+    [DllImport("gdi32.dll")]
+    private static extern bool GdiFlush();
+
+    private static bool IsMostlyBlack(IntPtr bgra, int w, int h)
     {
         var stride = w * 4;
         var nonBlack = 0;
@@ -332,7 +308,8 @@ public sealed class DesktopBackdropCapturer : IDisposable
             for (var x = stepX / 2; x < w; x += stepX)
             {
                 var idx = y * stride + x * 4;
-                if (idx + 2 < bgra.Length && (bgra[idx] > 4 || bgra[idx + 1] > 4 || bgra[idx + 2] > 4))
+                var pixel = Marshal.ReadInt32(bgra, idx);
+                if ((pixel & 255) > 4 || ((pixel >> 8) & 255) > 4 || ((pixel >> 16) & 255) > 4)
                 {
                     nonBlack++;
                     if (nonBlack >= 2) return false;

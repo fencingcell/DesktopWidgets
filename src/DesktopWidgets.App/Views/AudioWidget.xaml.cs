@@ -148,16 +148,16 @@ public partial class AudioWidget : WidgetWindowBase
         {
             MicSlashPath.Visibility = Visibility.Collapsed;
             MicIconPath.SetResourceReference(WpfPath.FillProperty, "MutedTextBrush");
-            MicToggleButton.Background = new SolidColorBrush(WpfColor.FromArgb(0x1E, 255, 255, 255));
-            MicToggleButton.BorderBrush = new SolidColorBrush(WpfColor.FromArgb(0x30, 255, 255, 255));
+            MicToggleButton.SetResourceReference(WpfButton.BackgroundProperty, "GlassButtonBrush");
+            MicToggleButton.SetResourceReference(WpfButton.BorderBrushProperty, "GlassButtonBorderBrush");
             MicToggleButton.ToolTip = s.AudioMicUnavailableTip;
         }
         else if (snap.IsMicrophoneMuted)
         {
             MicSlashPath.Visibility = Visibility.Visible;
-            MicIconPath.Fill = new SolidColorBrush(WpfColor.FromRgb(0xFB, 0x71, 0x85));
-            MicToggleButton.Background = new SolidColorBrush(WpfColor.FromArgb(0x28, 251, 113, 133));
-            MicToggleButton.BorderBrush = new SolidColorBrush(WpfColor.FromArgb(0x78, 251, 113, 133));
+            MicIconPath.SetResourceReference(WpfPath.FillProperty, "DangerBrush");
+            MicToggleButton.SetResourceReference(WpfButton.BackgroundProperty, "DangerSoftBrush");
+            MicToggleButton.SetResourceReference(WpfButton.BorderBrushProperty, "DangerBrush");
             MicToggleButton.ToolTip = string.IsNullOrWhiteSpace(snap.MicrophoneName)
                 ? s.AudioMicMutedTip
                 : $"{snap.MicrophoneName} — {s.AudioMicMutedTip}";
@@ -166,8 +166,8 @@ public partial class AudioWidget : WidgetWindowBase
         {
             MicSlashPath.Visibility = Visibility.Collapsed;
             MicIconPath.SetResourceReference(WpfPath.FillProperty, "PrimaryTextBrush");
-            MicToggleButton.Background = new SolidColorBrush(WpfColor.FromArgb(0x1E, 255, 255, 255));
-            MicToggleButton.BorderBrush = new SolidColorBrush(WpfColor.FromArgb(0x30, 255, 255, 255));
+            MicToggleButton.SetResourceReference(WpfButton.BackgroundProperty, "GlassButtonBrush");
+            MicToggleButton.SetResourceReference(WpfButton.BorderBrushProperty, "GlassButtonBorderBrush");
             MicToggleButton.ToolTip = string.IsNullOrWhiteSpace(snap.MicrophoneName)
                 ? s.AudioMicActiveTip
                 : $"{snap.MicrophoneName} — {s.AudioMicActiveTip}";
@@ -222,7 +222,7 @@ public partial class AudioWidget : WidgetWindowBase
 
         DevicesDrawer.Visibility = _drawerMode == DrawerMode.Devices ? Visibility.Visible : Visibility.Collapsed;
         MixerDrawer.Visibility = _drawerMode == DrawerMode.Mixer ? Visibility.Visible : Visibility.Collapsed;
-        DeviceChevronRotate.Angle = _drawerMode == DrawerMode.Devices ? 180.0 : 0.0;
+        AnimateChevronRotation(DeviceChevronRotate, _drawerMode == DrawerMode.Devices ? 180.0 : 0.0);
 
         UpdateDrawerButtonHighlights();
 
@@ -230,10 +230,12 @@ public partial class AudioWidget : WidgetWindowBase
         if (_drawerMode == DrawerMode.Devices)
         {
             RebuildDevicesList(_snapshot.OutputDevices, s);
+            AnimateDisclosureReveal(DevicesDrawer);
         }
         else if (_drawerMode == DrawerMode.Mixer)
         {
             ReconcileMixerRows(_snapshot.AppSessions);
+            AnimateDisclosureReveal(MixerDrawer);
         }
 
         var isMixerNow = _drawerMode == DrawerMode.Mixer;
@@ -247,25 +249,25 @@ public partial class AudioWidget : WidgetWindowBase
     {
         if (_drawerMode == DrawerMode.Devices)
         {
-            DeviceToggleButton.Background = new SolidColorBrush(WpfColor.FromArgb(0x2E, 125, 211, 252));
-            DeviceToggleButton.BorderBrush = new SolidColorBrush(WpfColor.FromArgb(0x70, 125, 211, 252));
+            DeviceToggleButton.SetResourceReference(WpfButton.BackgroundProperty, "AccentSoftBrush");
+            DeviceToggleButton.SetResourceReference(WpfButton.BorderBrushProperty, "AccentBrush");
         }
         else
         {
-            DeviceToggleButton.Background = new SolidColorBrush(WpfColor.FromArgb(0x1E, 255, 255, 255));
-            DeviceToggleButton.BorderBrush = new SolidColorBrush(WpfColor.FromArgb(0x30, 255, 255, 255));
+            DeviceToggleButton.SetResourceReference(WpfButton.BackgroundProperty, "GlassButtonBrush");
+            DeviceToggleButton.SetResourceReference(WpfButton.BorderBrushProperty, "GlassButtonBorderBrush");
         }
 
         if (_drawerMode == DrawerMode.Mixer)
         {
-            MixerToggleButton.Background = new SolidColorBrush(WpfColor.FromArgb(0x2E, 125, 211, 252));
-            MixerToggleButton.BorderBrush = new SolidColorBrush(WpfColor.FromArgb(0x70, 125, 211, 252));
+            MixerToggleButton.SetResourceReference(WpfButton.BackgroundProperty, "AccentSoftBrush");
+            MixerToggleButton.SetResourceReference(WpfButton.BorderBrushProperty, "AccentBrush");
             MixerIconPath.SetResourceReference(WpfPath.StrokeProperty, "AccentBrush");
         }
         else
         {
-            MixerToggleButton.Background = new SolidColorBrush(WpfColor.FromArgb(0x1E, 255, 255, 255));
-            MixerToggleButton.BorderBrush = new SolidColorBrush(WpfColor.FromArgb(0x30, 255, 255, 255));
+            MixerToggleButton.SetResourceReference(WpfButton.BackgroundProperty, "GlassButtonBrush");
+            MixerToggleButton.SetResourceReference(WpfButton.BorderBrushProperty, "GlassButtonBorderBrush");
             MixerIconPath.SetResourceReference(WpfPath.StrokeProperty, "SecondaryTextBrush");
         }
     }
@@ -280,8 +282,9 @@ public partial class AudioWidget : WidgetWindowBase
             {
                 Text = s.AudioNoOutputDevice,
                 FontSize = 11,
-                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-                Margin = new Thickness(0, 6, 0, 6),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 8, 0, 8),
                 Style = (Style)FindResource("TabularBodyTextStyle"),
                 Foreground = (System.Windows.Media.Brush)FindResource("MutedTextBrush")
             });
@@ -300,7 +303,7 @@ public partial class AudioWidget : WidgetWindowBase
             {
                 Width = 5,
                 Height = 5,
-                Margin = new Thickness(0, 0, 6, 0),
+                Margin = new Thickness(0, 0, 4, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Fill = dev.IsDefault ? (System.Windows.Media.Brush)FindResource("AccentBrush") : WpfBrushes.Transparent
             };
@@ -310,7 +313,7 @@ public partial class AudioWidget : WidgetWindowBase
             {
                 Width = 12,
                 Height = 12,
-                Margin = new Thickness(0, 0, 6, 0),
+                Margin = new Thickness(0, 0, 4, 0),
                 Stretch = Stretch.Uniform,
                 Data = GetDeviceKindGeometry(dev.Kind),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -338,7 +341,7 @@ public partial class AudioWidget : WidgetWindowBase
             {
                 Text = GetDeviceKindLabel(dev.Kind, s),
                 FontSize = 10,
-                Margin = new Thickness(6, 0, 0, 0),
+                Margin = new Thickness(4, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Style = (Style)FindResource("TabularBodyTextStyle"),
                 Foreground = (System.Windows.Media.Brush)FindResource("MutedTextBrush")
@@ -354,16 +357,11 @@ public partial class AudioWidget : WidgetWindowBase
             {
                 Content = grid,
                 HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch,
-                Padding = new Thickness(7, 6, 8, 6),
-                Margin = new Thickness(0, 0, 0, 3),
+                Padding = new Thickness(8, 4, 8, 4),
                 ToolTip = dev.FriendlyName,
                 Style = (Style)FindResource("AudioPillButtonStyle"),
-                Background = dev.IsDefault
-                    ? new SolidColorBrush(WpfColor.FromArgb(0x2A, 125, 211, 252))
-                    : WpfBrushes.Transparent,
-                BorderBrush = dev.IsDefault
-                    ? new SolidColorBrush(WpfColor.FromArgb(0x55, 125, 211, 252))
-                    : WpfBrushes.Transparent
+                Background = WpfBrushes.Transparent,
+                BorderBrush = WpfBrushes.Transparent
             };
 
             var targetId = dev.Id;
@@ -377,6 +375,20 @@ public partial class AudioWidget : WidgetWindowBase
                 }
             };
 
+            if (isCurrent)
+            {
+                btn.SetResourceReference(WpfButton.BackgroundProperty, "AccentSoftBrush");
+                btn.SetResourceReference(WpfButton.BorderBrushProperty, "AccentBrush");
+            }
+
+            if (DevicesListPanel.Children.Count > 0)
+            {
+                DevicesListPanel.Children.Add(new Border
+                {
+                    Style = (Style)FindResource("GlassHairlineDividerStyle"),
+                    Margin = new Thickness(0, 4, 0, 4)
+                });
+            }
             DevicesListPanel.Children.Add(btn);
         }
     }
@@ -420,6 +432,11 @@ public partial class AudioWidget : WidgetWindowBase
                 }
             }
         }
+
+        for (var i = 0; i < MixerRowsPanel.Children.Count; i++)
+        {
+            ((Border)MixerRowsPanel.Children[i]).BorderThickness = new Thickness(0, i == 0 ? 0 : 1, 0, 0);
+        }
     }
 
     private AppRowControls CreateAppRow(AudioAppVolumeItem item)
@@ -446,13 +463,14 @@ public partial class AudioWidget : WidgetWindowBase
 
         var slashPath = new WpfPath
         {
-            Stroke = new SolidColorBrush(WpfColor.FromRgb(0xFB, 0x71, 0x85)),
             StrokeThickness = 1.8,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             Data = Geometry.Parse("M 1.5,1.5 L 14.5,14.5"),
             Visibility = Visibility.Collapsed
         };
+
+        slashPath.SetResourceReference(WpfPath.StrokeProperty, "DangerBrush");
 
         var iconGrid = new Grid { Width = 16, Height = 16 };
         iconGrid.Children.Add(iconImg);
@@ -463,7 +481,7 @@ public partial class AudioWidget : WidgetWindowBase
         {
             Width = 26,
             Height = 26,
-            Margin = new Thickness(0, 0, 7, 0),
+            Margin = new Thickness(0, 0, 8, 0),
             Content = iconGrid,
             Style = (Style)FindResource("GhostIconButtonStyle"),
             ToolTip = AppStrings.For(_language).AudioSpeakerMuteTip
@@ -481,9 +499,9 @@ public partial class AudioWidget : WidgetWindowBase
         var percentText = new TextBlock
         {
             FontSize = 11,
-            MinWidth = 30,
+            MinWidth = 32,
             TextAlignment = TextAlignment.Right,
-            Margin = new Thickness(6, 0, 0, 0),
+            Margin = new Thickness(4, 0, 0, 0),
             Style = (Style)FindResource("TabularBodyTextStyle"),
             Foreground = (System.Windows.Media.Brush)FindResource("SecondaryTextBrush")
         };
@@ -516,12 +534,12 @@ public partial class AudioWidget : WidgetWindowBase
 
         var rootBorder = new Border
         {
-            CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(WpfColor.FromArgb(0x14, 255, 255, 255)),
-            Padding = new Thickness(5, 5, 8, 5),
-            Margin = new Thickness(0, 0, 0, 5),
+            Background = WpfBrushes.Transparent,
+            Padding = new Thickness(4, 8, 8, 8),
             Child = rowGrid
         };
+        rootBorder.SetResourceReference(Border.BorderBrushProperty, "HairlineDividerBrush");
+        SetIsInteractiveControl(rootBorder, true);
 
         var row = new AppRowControls
         {

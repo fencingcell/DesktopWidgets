@@ -1,14 +1,15 @@
-using System.Diagnostics;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using DesktopWidgets.App.Services;
 using DesktopWidgets.Core.Config;
+using DesktopWidgets.Core.Layout;
 using DesktopWidgets.Core.Localization;
-using DesktopWidgets.Core.Logging;
 using DesktopWidgets.Core.Models;
 using DesktopWidgets.Core.Services;
+using DesktopWidgets.Win32.Windowing;
 using WpfBrush = System.Windows.Media.Brush;
 using WpfBrushes = System.Windows.Media.Brushes;
 using WpfButton = System.Windows.Controls.Button;
@@ -16,7 +17,6 @@ using WpfColor = System.Windows.Media.Color;
 using WpfCursors = System.Windows.Input.Cursors;
 using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
 using WpfOrientation = System.Windows.Controls.Orientation;
-using WpfPath = System.Windows.Shapes.Path;
 using WpfPoint = System.Windows.Point;
 
 namespace DesktopWidgets.App.Views;
@@ -24,30 +24,24 @@ namespace DesktopWidgets.App.Views;
 public partial class CalendarWidget : WidgetWindowBase
 {
     private const int MaxCollapsedAgendaItems = 4;
-    private const string FallbackEventColorHex = "#38BDF8";
-
-    private static readonly CultureInfo ZhCulture = CultureInfo.GetCultureInfo("zh-CN");
-    private static readonly CultureInfo EnCulture = CultureInfo.GetCultureInfo("en-US");
 
     private static readonly Geometry AgendaModeIconGeometry = Geometry.Parse(
         "M 1,2.5 L 11,2.5 M 1,6 L 11,6 M 1,9.5 L 7.5,9.5");
     private static readonly Geometry MonthModeIconGeometry = Geometry.Parse(
         "M 1,1 L 4.8,1 L 4.8,4.8 L 1,4.8 Z M 7.2,1 L 11,1 L 11,4.8 L 7.2,4.8 Z M 1,7.2 L 4.8,7.2 L 4.8,11 L 1,11 Z M 7.2,7.2 L 11,7.2 L 11,11 L 7.2,11 Z");
-    private static readonly Geometry LocationPinGeometry = Geometry.Parse(
-        "M 5.5,0.6 C 3.1,0.6 1.2,2.5 1.2,4.9 C 1.2,8.1 5.5,11.6 5.5,11.6 C 5.5,11.6 9.8,8.1 9.8,4.9 C 9.8,2.5 7.9,0.6 5.5,0.6 Z M 5.5,6.4 C 4.67,6.4 4,5.73 4,4.9 C 4,4.07 4.67,3.4 5.5,3.4 C 6.33,3.4 7,4.07 7,4.9 C 7,5.73 6.33,6.4 5.5,6.4 Z");
-    private static readonly Geometry LinkIconGeometry = Geometry.Parse(
-        "M 4.8,7.2 L 7.2,4.8 M 3.4,5.2 L 2.2,6.4 C 1.2,7.4 1.2,9 2.2,10 C 3.2,11 4.8,11 5.8,10 L 7,8.8 M 5,3.2 L 6.2,2 C 7.2,1 8.8,1 9.8,2 C 10.8,3 10.8,4.6 9.8,5.6 L 8.6,6.8");
 
     private readonly Dictionary<string, SolidColorBrush> _colorBrushCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CalendarSideDetailWindow _sideWindow;
 
     private CalendarViewMode _viewMode = CalendarViewMode.MinimalMonth;
     private CalendarViewMode? _lastAppliedDefaultViewMode;
     private int _displayYear;
     private int _displayMonth;
-    private DateOnly _selectedDate;
+    private DateOnly? _selectedSideDate;
     private DateOnly _lastRenderedToday;
     private DateTimeOffset _lastNowLocal;
     private string? _expandedEventKey;
+    private string? _sideExpandedEventKey;
     private bool _showAllDayEvents;
     private CalendarSnapshot? _snapshot;
     private CalendarConfig _config = new();
@@ -58,29 +52,64 @@ public partial class CalendarWidget : WidgetWindowBase
     private string? _lastImminentBadgeText;
     private RgbColor? _lastRenderedGlowColor;
 
+    internal CalendarSideDetailWindow SideDetailWindow => _sideWindow;
+
     protected override bool HasClickAction => false;
 
     public event Action? RefreshRequested;
     public event Action? OpenSettingsRequested;
     public event Action<CalendarViewMode>? ViewModeChanged;
     public event Action<DateOnly, DateOnly>? DateRangeNeeded;
+    public event Action? CompanionVisibilityChanged;
 
     public CalendarWidget() : base("calendar")
     {
         InitializeComponent();
 
+        _sideWindow = new CalendarSideDetailWindow();
+        _sideWindow.CloseRequested += () => CollapseSideDetail(animate: true);
+        _sideWindow.OpenSettingsRequested += () => OpenSettingsRequested?.Invoke();
+        _sideWindow.StatusBadgeClicked += () =>
+        {
+            if (_snapshot?.SyncState == CalendarSyncState.AuthFailed)
+            {
+                OpenSettingsRequested?.Invoke();
+            }
+        };
+        _sideWindow.AutoHiddenChanged += (_, _) => CompanionVisibilityChanged?.Invoke();
+
         var now = DateTimeOffset.Now;
         var today = DateOnly.FromDateTime(now.DateTime);
         _lastNowLocal = now;
         _lastRenderedToday = today;
-        _selectedDate = today;
         _displayYear = today.Year;
         _displayMonth = today.Month;
 
-        SizeChanged += (_, _) => SyncAmbientGlow(_currentGlowColor);
-        Closed += (_, _) => StopRefreshAnimation();
+        SizeChanged += (_, _) =>
+        {
+            SyncAmbientGlow(_currentGlowColor);
+            SyncSideWindowGeometryIfOpen();
+        };
+        LocationChanged += (_, _) => SyncSideWindowGeometryIfOpen();
+        Closed += (_, _) =>
+        {
+            StopRefreshAnimation();
+            _sideWindow.Close();
+        };
 
         ApplyLanguage(AppLanguage.ZhCN);
+    }
+
+    internal void AttachCompanionServices(DesktopPinGuard pinGuard, DesktopBackdropService backdropService)
+    {
+        _sideWindow.AttachServices(pinGuard, backdropService, static () => []);
+    }
+
+    public void ApplyCompanionPresentation(GeneralConfig general)
+    {
+        _sideWindow.ApplyPresentation(
+            general,
+            new WidgetPlacement { Enabled = true, ClickThroughWhenLocked = false });
     }
 
     public void ApplyLanguage(AppLanguage language)
@@ -92,10 +121,15 @@ public partial class CalendarWidget : WidgetWindowBase
     public void ApplyCalendarConfig(CalendarConfig config)
     {
         _config = config ?? new CalendarConfig();
-        if (_lastAppliedDefaultViewMode != _config.DefaultViewMode)
+        var normalizedDefault = NormalizeMainViewMode(_config.DefaultViewMode);
+        if (_lastAppliedDefaultViewMode != normalizedDefault)
         {
-            _lastAppliedDefaultViewMode = _config.DefaultViewMode;
-            _viewMode = _config.DefaultViewMode;
+            _lastAppliedDefaultViewMode = normalizedDefault;
+            _viewMode = normalizedDefault;
+            if (_viewMode == CalendarViewMode.CompactAgenda && _selectedSideDate.HasValue)
+            {
+                CollapseSideDetail(animate: false);
+            }
         }
 
         RenderAll();
@@ -105,6 +139,24 @@ public partial class CalendarWidget : WidgetWindowBase
     {
         _snapshot = snapshot;
         RenderAll();
+    }
+
+    public void CollapseSideDetail(bool animate = false)
+    {
+        var hadSelection = _selectedSideDate.HasValue;
+        _selectedSideDate = null;
+        _sideExpandedEventKey = null;
+        _sideWindow.Dismiss(animate);
+
+        if (hadSelection && _viewMode == CalendarViewMode.MinimalMonth)
+        {
+            RenderAll();
+        }
+    }
+
+    protected override void OnBeforeDragStart()
+    {
+        CollapseSideDetail(animate: false);
     }
 
     public void SetSyncing(bool isSyncing)
@@ -117,7 +169,7 @@ public partial class CalendarWidget : WidgetWindowBase
         _isSyncing = isSyncing;
         if (isSyncing)
         {
-            RefreshIconPath.SetResourceReference(WpfPath.StrokeProperty, "AccentBrush");
+            RefreshIconPath.SetResourceReference(System.Windows.Shapes.Path.StrokeProperty, "AccentBrush");
             var spin = new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(900))
             {
                 RepeatBehavior = RepeatBehavior.Forever
@@ -136,7 +188,7 @@ public partial class CalendarWidget : WidgetWindowBase
     {
         RefreshIconRotate.BeginAnimation(RotateTransform.AngleProperty, null);
         RefreshIconRotate.Angle = 0;
-        RefreshIconPath.SetResourceReference(WpfPath.StrokeProperty, "SecondaryTextBrush");
+        RefreshIconPath.SetResourceReference(System.Windows.Shapes.Path.StrokeProperty, "SecondaryTextBrush");
     }
 
     public void RefreshClock(DateTimeOffset nowLocal)
@@ -150,30 +202,29 @@ public partial class CalendarWidget : WidgetWindowBase
 
         if (dayChanged)
         {
-            if (_selectedDate == previousToday)
-            {
-                _selectedDate = today;
-                _expandedEventKey = null;
-                _showAllDayEvents = false;
-            }
-
             if (_displayYear == previousToday.Year && _displayMonth == previousToday.Month)
             {
                 _displayYear = today.Year;
                 _displayMonth = today.Month;
             }
 
+            if (_selectedSideDate == previousToday)
+            {
+                _selectedSideDate = today;
+                _sideExpandedEventKey = null;
+            }
+
+            _expandedEventKey = null;
+            _showAllDayEvents = false;
             RenderAll();
             RequestDateRangeIfNeeded();
             return;
         }
 
         var s = AppStrings.For(_language);
-        var culture = GetActiveCulture();
-        var isCompactAgenda = _viewMode == CalendarViewMode.CompactAgenda;
-        var agendaTargetDate = isCompactAgenda ? today : _selectedDate;
+        var culture = CalendarAgendaUiHelper.GetActiveCulture(_language);
         var projection = CalendarViewProjector.BuildAgenda(
-            agendaTargetDate,
+            today,
             _lastNowLocal,
             _config.UpcomingDays,
             _config.EnableImminentGlow,
@@ -190,12 +241,18 @@ public partial class CalendarWidget : WidgetWindowBase
             _lastImminentKey = imminentKey;
             _lastImminentBadgeText = imminentBadgeSig;
 
-            if (_viewMode != CalendarViewMode.MinimalMonth)
+            if (_viewMode == CalendarViewMode.CompactAgenda)
             {
                 var savedOffset = AgendaScrollViewer.VerticalOffset;
-                RenderAgendaSection(s, culture, today, isCompactAgenda, projection);
+                RenderAgendaSection(s, culture, today, projection);
                 AgendaScrollViewer.UpdateLayout();
                 AgendaScrollViewer.ScrollToVerticalOffset(savedOffset);
+            }
+            else if (_selectedSideDate == today)
+            {
+                var savedOffset = _sideWindow.CurrentScrollOffset;
+                RenderSideWindowContents(today);
+                _sideWindow.RestoreScrollOffset(savedOffset);
             }
         }
 
@@ -206,7 +263,10 @@ public partial class CalendarWidget : WidgetWindowBase
         }
     }
 
-    private CultureInfo GetActiveCulture() => _language == AppLanguage.ZhCN ? ZhCulture : EnCulture;
+    private static CalendarViewMode NormalizeMainViewMode(CalendarViewMode mode)
+        => mode == CalendarViewMode.CompactAgenda
+            ? CalendarViewMode.CompactAgenda
+            : CalendarViewMode.MinimalMonth;
 
     private void UpdateRefreshTooltip()
     {
@@ -214,14 +274,13 @@ public partial class CalendarWidget : WidgetWindowBase
         RefreshButton.ToolTip = _isSyncing ? s.CalendarSyncing : s.CalendarRefreshTip;
     }
 
-    private void RenderAll()
+    private void RenderAll(bool animateAgendaEvent = false)
     {
         var s = AppStrings.For(_language);
-        var culture = GetActiveCulture();
+        var culture = CalendarAgendaUiHelper.GetActiveCulture(_language);
         var today = _lastRenderedToday;
         var events = _snapshot?.Events ?? [];
 
-        // Header date & optional offline lunar date (Chinese locale only)
         var dayText = string.Format(culture, s.CalendarDayHeaderFormat, today.ToDateTime(TimeOnly.MinValue));
         var weekdayText = today.ToDateTime(TimeOnly.MinValue).ToString("ddd", culture);
         HeaderDateText.Text = $"{dayText} {weekdayText}";
@@ -238,42 +297,32 @@ public partial class CalendarWidget : WidgetWindowBase
             HeaderLunarText.Visibility = Visibility.Collapsed;
         }
 
-        // Header action buttons & tooltips
         UpdateRefreshTooltip();
         var isCompactAgenda = _viewMode == CalendarViewMode.CompactAgenda;
-        var isExpanded = _viewMode == CalendarViewMode.ExpandedMonthAgenda;
-
         SwitchModeIconPath.Data = isCompactAgenda ? MonthModeIconGeometry : AgendaModeIconGeometry;
         SwitchModeButton.ToolTip = isCompactAgenda ? s.CalendarSwitchToMonthTip : s.CalendarSwitchToAgendaTip;
 
-        ExpandToggleButton.Visibility = isCompactAgenda ? Visibility.Collapsed : Visibility.Visible;
-        ExpandChevronRotate.Angle = isExpanded ? 180.0 : 0.0;
-        ExpandToggleButton.ToolTip = isExpanded ? s.CalendarCollapseAgendaTip : s.CalendarExpandAgendaTip;
-
-        // Section visibility per state
         MonthSectionBorder.Visibility = isCompactAgenda ? Visibility.Collapsed : Visibility.Visible;
-        AgendaSectionPanel.Visibility = _viewMode == CalendarViewMode.MinimalMonth ? Visibility.Collapsed : Visibility.Visible;
-        AgendaSectionPanel.Margin = isCompactAgenda
-            ? new Thickness(14, 0, 14, 0)
-            : new Thickness(14, 8, 14, 0);
+        AgendaSectionPanel.Visibility = isCompactAgenda ? Visibility.Visible : Visibility.Collapsed;
 
-        // Always compute imminent event glow relative to actual nowLocal (independent of selected day)
-        var agendaTargetDate = isCompactAgenda ? today : _selectedDate;
         var projection = CalendarViewProjector.BuildAgenda(
-            agendaTargetDate,
+            today,
             _lastNowLocal,
             _config.UpcomingDays,
             _config.EnableImminentGlow,
             events);
 
-        if (!isCompactAgenda)
+        if (isCompactAgenda)
+        {
+            RenderAgendaSection(s, culture, today, projection, animateAgendaEvent);
+        }
+        else
         {
             RenderMonthSection(s, culture, today, events);
-        }
-
-        if (_viewMode != CalendarViewMode.MinimalMonth)
-        {
-            RenderAgendaSection(s, culture, today, isCompactAgenda, projection);
+            if (_selectedSideDate.HasValue)
+            {
+                RenderSideWindowContents(_selectedSideDate.Value);
+            }
         }
 
         var (imminentKey, imminentBadgeSig) = ComputeImminentFingerprint(projection, s, culture);
@@ -281,6 +330,61 @@ public partial class CalendarWidget : WidgetWindowBase
         _lastImminentBadgeText = imminentBadgeSig;
         _lastRenderedGlowColor = projection.ImminentGlowColor;
         SyncAmbientGlow(projection.ImminentGlowColor);
+    }
+
+    private void RenderSideWindowContents(DateOnly targetDate, bool animateExpanded = false)
+    {
+        _sideWindow.RenderDay(
+            targetDate,
+            _lastRenderedToday,
+            _lastNowLocal,
+            _config,
+            _snapshot,
+            _language,
+            _sideExpandedEventKey,
+            newKey =>
+            {
+                _sideExpandedEventKey = newKey;
+                var savedOffset = _sideWindow.CurrentScrollOffset;
+                RenderSideWindowContents(targetDate, animateExpanded: newKey is not null);
+                _sideWindow.RestoreScrollOffset(savedOffset);
+            },
+            animateExpanded);
+    }
+
+    private (double Left, double Top, double Width, double Height, bool OpensToLeft) ComputeSideFlyoutRect()
+    {
+        var (screens, primary) = GetScreenWorkAreasDip();
+        var myH = ActualHeight > 20 ? ActualHeight : (Height > 20 ? Height : 230.0);
+        var myW = ActualWidth > 20 ? ActualWidth : Width;
+        var cx = Left + myW / 2.0;
+        var cy = Top + myH / 2.0;
+        var workArea = screens.FirstOrDefault(sc =>
+            cx >= sc.Left && cx <= sc.Right && cy >= sc.Top && cy <= sc.Bottom);
+        if (workArea.Width <= 0)
+        {
+            workArea = primary;
+        }
+
+        var placement = HorizontalExpandLayout.ComputeFlyoutBounds(
+            Left,
+            myW,
+            HorizontalExpandLayout.DefaultFlyoutWidth,
+            workArea);
+
+        var clampedTop = Math.Clamp(Top, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - myH));
+        return (placement.Left, Math.Round(clampedTop), placement.Width, Math.Round(myH), placement.OpensToLeft);
+    }
+
+    private void SyncSideWindowGeometryIfOpen()
+    {
+        if (!_selectedSideDate.HasValue || _sideWindow.IsAutoHidden || !_sideWindow.IsVisible)
+        {
+            return;
+        }
+
+        var (l, t, w, h, _) = ComputeSideFlyoutRect();
+        _sideWindow.SyncFixedBounds(l, t, w, h);
     }
 
     private void RenderMonthSection(
@@ -292,7 +396,6 @@ public partial class CalendarWidget : WidgetWindowBase
         var firstOfMonth = new DateOnly(_displayYear, _displayMonth, 1);
         MonthTitleText.Text = string.Format(culture, s.CalendarMonthHeaderFormat, firstOfMonth.ToDateTime(TimeOnly.MinValue));
 
-        // Highlight "Today" button subtly when browsing a different month
         TodayButtonText.Text = s.CalendarToday;
         var isCurrentMonth = _displayYear == today.Year && _displayMonth == today.Month;
         if (isCurrentMonth)
@@ -308,7 +411,6 @@ public partial class CalendarWidget : WidgetWindowBase
             TodayButtonText.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
         }
 
-        // Weekday headers
         WeekdayHeaderGrid.Children.Clear();
         var rawWeekdays = _config.WeekStartsOnMonday ? s.CalendarWeekdaysMon : s.CalendarWeekdaysSun;
         var weekdayLabels = rawWeekdays.Split(',', StringSplitOptions.TrimEntries);
@@ -328,12 +430,11 @@ public partial class CalendarWidget : WidgetWindowBase
             });
         }
 
-        // 6x7 day cells
         var gridData = CalendarViewProjector.BuildMonthGrid(
             _displayYear,
             _displayMonth,
             today,
-            _selectedDate,
+            _selectedSideDate ?? today,
             _config.WeekStartsOnMonday,
             events);
 
@@ -346,7 +447,7 @@ public partial class CalendarWidget : WidgetWindowBase
 
         foreach (var cell in gridData.Cells)
         {
-            var isHighlightedSelected = cell.IsSelected && _viewMode == CalendarViewMode.ExpandedMonthAgenda;
+            var isHighlightedSelected = _selectedSideDate.HasValue && cell.Date == _selectedSideDate.Value;
 
             var indicator = new Border
             {
@@ -384,9 +485,7 @@ public partial class CalendarWidget : WidgetWindowBase
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 1.5, 0, 0),
                 Style = bodyStyle,
-                Foreground = cell.IsToday
-                    ? primaryBrush
-                    : (isHighlightedSelected ? primaryBrush : secondaryBrush)
+                Foreground = cell.IsToday || isHighlightedSelected ? primaryBrush : secondaryBrush
             };
             Grid.SetRow(dayNumber, 0);
 
@@ -443,7 +542,6 @@ public partial class CalendarWidget : WidgetWindowBase
             return panel;
         }
 
-        // Exact geometry spec: 1 bar = 12x2, 2 bars = 6x2 (2px gap), 3 bars = 4.5x2 (2px gap)
         var barWidth = count switch
         {
             1 => 12.0,
@@ -458,7 +556,7 @@ public partial class CalendarWidget : WidgetWindowBase
                 Width = barWidth,
                 Height = 2.0,
                 CornerRadius = new CornerRadius(1.0),
-                Background = GetOrCreateColorBrush(barColorHexes[i]),
+                Background = CalendarAgendaUiHelper.GetOrCreateColorBrush(_colorBrushCache, barColorHexes[i]),
                 Margin = i < count - 1 ? new Thickness(0, 0, 2.0, 0) : new Thickness(0)
             });
         }
@@ -470,28 +568,13 @@ public partial class CalendarWidget : WidgetWindowBase
         LocalizedStrings s,
         CultureInfo culture,
         DateOnly today,
-        bool isCompactAgenda,
-        CalendarAgendaProjection projection)
+        CalendarAgendaProjection projection,
+        bool animateAgendaEvent = false)
     {
-        // Selected day sub-header (visible in ExpandedMonthAgenda)
-        if (!isCompactAgenda)
-        {
-            var selDateTime = _selectedDate.ToDateTime(TimeOnly.MinValue);
-            var selDateStr = string.Format(culture, s.CalendarDayHeaderFormat, selDateTime);
-            var selWeekday = selDateTime.ToString("ddd", culture);
-            AgendaHeaderText.Text = projection.DayEvents.Count > 0
-                ? $"{selDateStr} {selWeekday} · {string.Format(culture, s.CalendarDayCountFormat, projection.DayEvents.Count)}"
-                : $"{selDateStr} {selWeekday}";
-            AgendaHeaderText.Visibility = Visibility.Visible;
-        }
-        else
-        {
-            AgendaHeaderText.Text = string.Empty;
-            AgendaHeaderText.Visibility = Visibility.Collapsed;
-        }
+        AgendaHeaderText.Text = string.Empty;
+        AgendaHeaderText.Visibility = Visibility.Collapsed;
 
-        // Sync status badge (AuthFailed / OfflineCached / Error)
-        StatusBadgeButton.MaxWidth = isCompactAgenda ? 204.0 : 116.0;
+        StatusBadgeButton.MaxWidth = 200.0;
         var syncState = _snapshot?.SyncState ?? CalendarSyncState.Unconfigured;
         if (syncState == CalendarSyncState.AuthFailed)
         {
@@ -505,7 +588,7 @@ public partial class CalendarWidget : WidgetWindowBase
         }
         else if (syncState == CalendarSyncState.OfflineCached)
         {
-            var stamp = FormatOfflineTimestamp(_snapshot?.LastSyncedUtc, today, culture);
+            var stamp = CalendarAgendaUiHelper.FormatOfflineTimestamp(_snapshot?.LastSyncedUtc, today, culture);
             StatusBadgeText.Text = string.Format(culture, s.CalendarOfflineFormat, stamp);
             StatusBadgeText.SetResourceReference(TextBlock.ForegroundProperty, "WarningBrush");
             StatusBadgeButton.Cursor = WpfCursors.Arrow;
@@ -526,12 +609,10 @@ public partial class CalendarWidget : WidgetWindowBase
             StatusBadgeButton.Visibility = Visibility.Collapsed;
         }
 
-        AgendaSubHeaderGrid.Visibility =
-            AgendaHeaderText.Visibility == Visibility.Visible || StatusBadgeButton.Visibility == Visibility.Visible
-                ? Visibility.Visible
-                : Visibility.Collapsed;
+        AgendaSubHeaderGrid.Visibility = StatusBadgeButton.Visibility == Visibility.Visible
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
-        // Unconfigured guided pill
         var isUnconfigured = _snapshot is null
             ? !_config.Icloud.Enabled && !_config.Subscriptions.Any(sub => sub.Enabled && !string.IsNullOrWhiteSpace(sub.Url))
             : _snapshot.SyncState == CalendarSyncState.Unconfigured && _snapshot.Events.Count == 0;
@@ -549,7 +630,6 @@ public partial class CalendarWidget : WidgetWindowBase
         UnconfiguredPanel.Visibility = Visibility.Collapsed;
         AgendaListBorder.Visibility = Visibility.Visible;
 
-        // Events list
         AgendaItemsPanel.Children.Clear();
         var dayEvents = projection.DayEvents;
         if (dayEvents.Count == 0)
@@ -570,8 +650,22 @@ public partial class CalendarWidget : WidgetWindowBase
 
             for (var i = 0; i < visibleCount; i++)
             {
-                AgendaItemsPanel.Children.Add(
-                    BuildAgendaEventRow(dayEvents[i], projection.TargetDate, s, culture));
+                CalendarAgendaUiHelper.AddAgendaEventRow(
+                    AgendaItemsPanel,
+                    this,
+                    _colorBrushCache,
+                    dayEvents[i],
+                    projection.TargetDate,
+                    _lastNowLocal,
+                    s,
+                    culture,
+                    _expandedEventKey,
+                    newKey =>
+                    {
+                        _expandedEventKey = newKey;
+                        RenderAll(animateAgendaEvent: newKey is not null);
+                    },
+                    animateAgendaEvent);
             }
 
             if (dayEvents.Count > MaxCollapsedAgendaItems)
@@ -587,8 +681,7 @@ public partial class CalendarWidget : WidgetWindowBase
             }
         }
 
-        // Upcoming preview footer (only in CompactAgenda when NextUpcomingEvent != null)
-        if (isCompactAgenda && projection.NextUpcomingEvent is { } next)
+        if (projection.NextUpcomingEvent is { } next)
         {
             var nextStartDate = DateOnly.FromDateTime(next.StartLocal.DateTime);
             var dayPrefix = nextStartDate == today.AddDays(1)
@@ -613,408 +706,25 @@ public partial class CalendarWidget : WidgetWindowBase
         }
     }
 
-    private FrameworkElement BuildAgendaEventRow(
-        CalendarEventItem ev,
-        DateOnly targetDate,
-        LocalizedStrings s,
-        CultureInfo culture)
-    {
-        var bodyStyle = (Style)FindResource("TabularBodyTextStyle");
-        var primaryBrush = (WpfBrush)FindResource("PrimaryTextBrush");
-        var secondaryBrush = (WpfBrush)FindResource("SecondaryTextBrush");
-        var mutedBrush = (WpfBrush)FindResource("MutedTextBrush");
-        var accentBrush = (WpfBrush)FindResource("AccentBrush");
-
-        var eventKey = BuildEventKey(ev);
-        var isExpanded = string.Equals(_expandedEventKey, eventKey, StringComparison.Ordinal);
-        var eventColorBrush = GetOrCreateColorBrush(ev.CalendarColorHex);
-
-        // 3px rounded vertical color bar
-        var colorBar = new Border
-        {
-            Width = 3,
-            CornerRadius = new CornerRadius(1.5),
-            Background = eventColorBrush,
-            Margin = new Thickness(0, 1.5, 7, 1.5)
-        };
-        Grid.SetColumn(colorBar, 0);
-
-        // Top line: time readout + optional imminent badge
-        var topLine = new Grid();
-        topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var timeText = new TextBlock
-        {
-            Text = FormatEventTimeRange(ev, targetDate, s),
-            FontSize = 11,
-            Style = bodyStyle,
-            Foreground = mutedBrush,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        Grid.SetColumn(timeText, 0);
-        topLine.Children.Add(timeText);
-
-        var badgeText = GetImminentBadgeText(ev, s, culture, out var isInProgress);
-        if (!string.IsNullOrEmpty(badgeText))
-        {
-            var badgeRgb = CalendarViewProjector.ParseHexToRgb(ev.CalendarColorHex) ?? new RgbColor(56, 189, 248);
-            var badge = new Border
-            {
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(4.5, 0.5, 4.5, 0.5),
-                Margin = new Thickness(6, 0, 0, 0),
-                Background = new SolidColorBrush(WpfColor.FromArgb(isInProgress ? (byte)0x38 : (byte)0x26, badgeRgb.R, badgeRgb.G, badgeRgb.B)),
-                BorderBrush = new SolidColorBrush(WpfColor.FromArgb(0x70, badgeRgb.R, badgeRgb.G, badgeRgb.B)),
-                BorderThickness = new Thickness(0.6),
-                Child = new TextBlock
-                {
-                    Text = badgeText,
-                    FontSize = 9.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Style = bodyStyle,
-                    Foreground = primaryBrush
-                }
-            };
-            Grid.SetColumn(badge, 1);
-            topLine.Children.Add(badge);
-        }
-
-        // Title line
-        var titleText = new TextBlock
-        {
-            Text = string.IsNullOrWhiteSpace(ev.Title) ? ev.CalendarName : ev.Title,
-            FontSize = 11.5,
-            FontWeight = FontWeights.Medium,
-            Style = bodyStyle,
-            Foreground = primaryBrush,
-            Margin = new Thickness(0, 1, 0, 0),
-            TextTrimming = isExpanded ? TextTrimming.None : TextTrimming.CharacterEllipsis,
-            TextWrapping = isExpanded ? TextWrapping.Wrap : TextWrapping.NoWrap
-        };
-
-        var textStack = new StackPanel();
-        textStack.Children.Add(topLine);
-        textStack.Children.Add(titleText);
-        Grid.SetColumn(textStack, 1);
-
-        var summaryGrid = new Grid();
-        summaryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        summaryGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        summaryGrid.Children.Add(colorBar);
-        summaryGrid.Children.Add(textStack);
-
-        var headerButton = new WpfButton
-        {
-            Content = summaryGrid,
-            Style = (Style)FindResource("AgendaEventButtonStyle")
-        };
-        headerButton.Click += (_, e) =>
-        {
-            e.Handled = true;
-            _expandedEventKey = isExpanded ? null : eventKey;
-            RenderAll();
-            UpdateLayout();
-            SyncAmbientGlow(_currentGlowColor);
-        };
-
-        var wrapperPanel = new StackPanel();
-        wrapperPanel.Children.Add(headerButton);
-
-        // Accordion detail panel (sibling outside headerButton so URL button never nests inside Button)
-        if (isExpanded)
-        {
-            var detailPanel = new StackPanel
-            {
-                Margin = new Thickness(16, 1, 8, 6)
-            };
-
-            var hasDetailContent = false;
-
-            if (!string.IsNullOrWhiteSpace(ev.Location))
-            {
-                var locRow = new Grid { Margin = new Thickness(0, 0, 0, 3) };
-                locRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                locRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-                var locIcon = new WpfPath
-                {
-                    Width = 9.5,
-                    Height = 11,
-                    Stretch = Stretch.Uniform,
-                    Fill = mutedBrush,
-                    Margin = new Thickness(0, 1.5, 5, 0),
-                    VerticalAlignment = VerticalAlignment.Top,
-                    Data = LocationPinGeometry
-                };
-                Grid.SetColumn(locIcon, 0);
-
-                var locText = new TextBlock
-                {
-                    Text = ev.Location.Trim(),
-                    FontSize = 10.5,
-                    Style = bodyStyle,
-                    Foreground = secondaryBrush,
-                    TextWrapping = TextWrapping.Wrap
-                };
-                Grid.SetColumn(locText, 1);
-
-                locRow.Children.Add(locIcon);
-                locRow.Children.Add(locText);
-                detailPanel.Children.Add(locRow);
-                hasDetailContent = true;
-            }
-
-            if (!string.IsNullOrWhiteSpace(ev.Description))
-            {
-                var trimmedDesc = TrimDescriptionLines(ev.Description, maxLines: 3);
-                if (!string.IsNullOrEmpty(trimmedDesc))
-                {
-                    detailPanel.Children.Add(new TextBlock
-                    {
-                        Text = trimmedDesc,
-                        FontSize = 10.5,
-                        LineHeight = 14.5,
-                        LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
-                        MaxHeight = 44,
-                        TextWrapping = TextWrapping.Wrap,
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                        Style = bodyStyle,
-                        Foreground = mutedBrush,
-                        Margin = new Thickness(0, 0, 0, 3)
-                    });
-                    hasDetailContent = true;
-                }
-            }
-
-            if (TryValidateHttpUrl(ev.ActionUrl, out var validatedUri) && validatedUri is not null)
-            {
-                var linkContent = new Grid
-                {
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                linkContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                linkContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-                var linkIcon = new WpfPath
-                {
-                    Width = 10,
-                    Height = 10,
-                    Stretch = Stretch.Uniform,
-                    Stroke = accentBrush,
-                    StrokeThickness = 1.25,
-                    StrokeStartLineCap = PenLineCap.Round,
-                    StrokeEndLineCap = PenLineCap.Round,
-                    Margin = new Thickness(0, 0, 4.5, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Data = LinkIconGeometry
-                };
-                Grid.SetColumn(linkIcon, 0);
-
-                var linkLabel = new TextBlock
-                {
-                    Text = FormatCompactUrlLabel(validatedUri),
-                    FontSize = 10.5,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    Style = bodyStyle,
-                    Foreground = accentBrush,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                Grid.SetColumn(linkLabel, 1);
-
-                linkContent.Children.Add(linkIcon);
-                linkContent.Children.Add(linkLabel);
-
-                var urlButton = new WpfButton
-                {
-                    Content = linkContent,
-                    Margin = new Thickness(0, 2, 0, 0),
-                    Padding = new Thickness(7, 3, 8, 3),
-                    HorizontalAlignment = WpfHorizontalAlignment.Left,
-                    HorizontalContentAlignment = WpfHorizontalAlignment.Stretch,
-                    Style = (Style)FindResource("CalendarActionPillButtonStyle"),
-                    ToolTip = validatedUri.Host
-                };
-                WidgetWindowBase.SetIsInteractiveControl(urlButton, true);
-
-                var rawUrlToOpen = ev.ActionUrl;
-                urlButton.Click += (_, e) =>
-                {
-                    e.Handled = true;
-                    OpenSafeUrl(rawUrlToOpen);
-                };
-
-                detailPanel.Children.Add(urlButton);
-                hasDetailContent = true;
-            }
-
-            if (!hasDetailContent && !string.IsNullOrWhiteSpace(ev.CalendarName))
-            {
-                detailPanel.Children.Add(new TextBlock
-                {
-                    Text = ev.CalendarName,
-                    FontSize = 10,
-                    Style = bodyStyle,
-                    Foreground = mutedBrush
-                });
-            }
-
-            wrapperPanel.Children.Add(detailPanel);
-        }
-
-        return new Border
-        {
-            CornerRadius = new CornerRadius(7),
-            Background = isExpanded
-                ? new SolidColorBrush(WpfColor.FromArgb(0x16, 255, 255, 255))
-                : WpfBrushes.Transparent,
-            Margin = new Thickness(0, 0, 0, 2),
-            Child = wrapperPanel
-        };
-    }
-
     private (string? ImminentKey, string? ImminentBadgeSignature) ComputeImminentFingerprint(
         CalendarAgendaProjection projection,
         LocalizedStrings s,
         CultureInfo culture)
     {
-        var imminentKey = projection.ImminentEvent is null ? null : BuildEventKey(projection.ImminentEvent);
+        var imminentKey = projection.ImminentEvent is null ? null : CalendarAgendaUiHelper.BuildEventKey(projection.ImminentEvent);
         List<string>? activeBadges = null;
         foreach (var ev in projection.DayEvents)
         {
-            var badge = GetImminentBadgeText(ev, s, culture, out _);
+            var badge = CalendarAgendaUiHelper.GetImminentBadgeText(ev, _lastNowLocal, s, culture, out _);
             if (!string.IsNullOrEmpty(badge))
             {
                 activeBadges ??= [];
-                activeBadges.Add($"{BuildEventKey(ev)}={badge}");
+                activeBadges.Add($"{CalendarAgendaUiHelper.BuildEventKey(ev)}={badge}");
             }
         }
 
-        var badgeSignature = activeBadges is null ? null : string.Join("|", activeBadges);
-        return (imminentKey, badgeSignature);
-    }
-
-    private string? GetImminentBadgeText(
-        CalendarEventItem ev,
-        LocalizedStrings s,
-        CultureInfo culture,
-        out bool isInProgress)
-    {
-        isInProgress = false;
-        if (ev.IsAllDay)
-        {
-            return null;
-        }
-
-        if (ev.StartLocal <= _lastNowLocal && ev.EndLocal > _lastNowLocal)
-        {
-            isInProgress = true;
-            return s.CalendarInProgressTag;
-        }
-
-        var delta = ev.StartLocal - _lastNowLocal;
-        if (delta > TimeSpan.Zero && delta <= TimeSpan.FromMinutes(60))
-        {
-            var minutes = Math.Max(1, (int)Math.Ceiling(delta.TotalMinutes));
-            return string.Format(culture, s.CalendarInMinutesFormat, minutes);
-        }
-
-        return null;
-    }
-
-    private static string FormatEventTimeRange(CalendarEventItem ev, DateOnly targetDate, LocalizedStrings s)
-    {
-        if (ev.IsAllDay)
-        {
-            return s.CalendarAllDay;
-        }
-
-        var dayStart = targetDate.ToDateTime(TimeOnly.MinValue);
-        var dayEnd = targetDate.AddDays(1).ToDateTime(TimeOnly.MinValue);
-        var startsBeforeDay = ev.StartLocal.DateTime < dayStart;
-        var endsAfterDay = ev.EndLocal.DateTime > dayEnd;
-
-        if (startsBeforeDay && endsAfterDay)
-        {
-            return s.CalendarAllDay;
-        }
-
-        if (startsBeforeDay)
-        {
-            return $"→ {ev.EndLocal.ToString("HH:mm", CultureInfo.InvariantCulture)}";
-        }
-
-        if (endsAfterDay)
-        {
-            return $"{ev.StartLocal.ToString("HH:mm", CultureInfo.InvariantCulture)} →";
-        }
-
-        if (ev.EndLocal > ev.StartLocal)
-        {
-            return $"{ev.StartLocal.ToString("HH:mm", CultureInfo.InvariantCulture)}–{ev.EndLocal.ToString("HH:mm", CultureInfo.InvariantCulture)}";
-        }
-
-        return ev.StartLocal.ToString("HH:mm", CultureInfo.InvariantCulture);
-    }
-
-    private static string FormatOfflineTimestamp(DateTimeOffset? lastSyncedUtc, DateOnly today, CultureInfo culture)
-    {
-        if (lastSyncedUtc is null)
-        {
-            return "--:--";
-        }
-
-        var local = lastSyncedUtc.Value.ToLocalTime();
-        var syncDate = DateOnly.FromDateTime(local.DateTime);
-        return syncDate == today
-            ? local.ToString("HH:mm", culture)
-            : local.ToString("MM/dd HH:mm", culture);
-    }
-
-    private static string TrimDescriptionLines(string description, int maxLines)
-    {
-        var normalized = description.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
-        if (string.IsNullOrEmpty(normalized))
-        {
-            return string.Empty;
-        }
-
-        var lines = normalized.Split('\n', StringSplitOptions.TrimEntries);
-        var nonEmpty = lines.Where(l => l.Length > 0).Take(maxLines).ToArray();
-        return string.Join(Environment.NewLine, nonEmpty);
-    }
-
-    private static string FormatCompactUrlLabel(Uri uri)
-    {
-        var path = uri.AbsolutePath;
-        if (path == "/" || string.IsNullOrEmpty(path))
-        {
-            return uri.Host;
-        }
-
-        var combined = uri.Host + path;
-        return combined.Length > 34 ? combined[..31] + "..." : combined;
-    }
-
-    private static string BuildEventKey(CalendarEventItem ev)
-        => $"{ev.CalendarId}\u001F{ev.Uid}\u001F{ev.StartLocal:O}";
-
-    private SolidColorBrush GetOrCreateColorBrush(string? hex)
-    {
-        var key = string.IsNullOrWhiteSpace(hex) ? FallbackEventColorHex : hex.Trim();
-        if (_colorBrushCache.TryGetValue(key, out var cached))
-        {
-            return cached;
-        }
-
-        var rgb = CalendarViewProjector.ParseHexToRgb(key)
-            ?? CalendarViewProjector.ParseHexToRgb(FallbackEventColorHex)
-            ?? new RgbColor(56, 189, 248);
-
-        var brush = new SolidColorBrush(WpfColor.FromRgb(rgb.R, rgb.G, rgb.B));
-        brush.Freeze();
-        _colorBrushCache[key] = brush;
-        return brush;
+        var badgeSig = activeBadges is null ? null : string.Join("|", activeBadges);
+        return (imminentKey, badgeSig);
     }
 
     private void SyncAmbientGlow(RgbColor? glowRgb)
@@ -1068,38 +778,31 @@ public partial class CalendarWidget : WidgetWindowBase
 
     private void OnDayCellClicked(CalendarMonthCell cell)
     {
-        if (!cell.IsCurrentMonth)
+        if (_selectedSideDate == cell.Date && cell.IsCurrentMonth)
         {
-            _displayYear = cell.Date.Year;
-            _displayMonth = cell.Date.Month;
-            _selectedDate = cell.Date;
-            _expandedEventKey = null;
-            _showAllDayEvents = false;
-            _viewMode = CalendarViewMode.ExpandedMonthAgenda;
-            RenderAll();
-            UpdateLayout();
-            SyncAmbientGlow(_currentGlowColor);
-            RequestDateRangeIfNeeded();
+            CollapseSideDetail(animate: true);
             return;
         }
 
-        if (_viewMode == CalendarViewMode.ExpandedMonthAgenda && _selectedDate == cell.Date)
+        var switchedMonth = !cell.IsCurrentMonth;
+        if (switchedMonth)
         {
-            _viewMode = CalendarViewMode.MinimalMonth;
-            _expandedEventKey = null;
-            _showAllDayEvents = false;
-        }
-        else
-        {
-            _selectedDate = cell.Date;
-            _expandedEventKey = null;
-            _showAllDayEvents = false;
-            _viewMode = CalendarViewMode.ExpandedMonthAgenda;
+            _displayYear = cell.Date.Year;
+            _displayMonth = cell.Date.Month;
         }
 
+        _selectedSideDate = cell.Date;
+        _sideExpandedEventKey = null;
+        _sideWindow.ScrollToTop();
         RenderAll();
-        UpdateLayout();
-        SyncAmbientGlow(_currentGlowColor);
+
+        var (l, t, w, h, opensToLeft) = ComputeSideFlyoutRect();
+        _sideWindow.PresentAt(l, t, w, h, opensToLeft, animate: true);
+
+        if (switchedMonth)
+        {
+            RequestDateRangeIfNeeded();
+        }
     }
 
     private void OnRefreshClick(object sender, RoutedEventArgs e)
@@ -1121,26 +824,17 @@ public partial class CalendarWidget : WidgetWindowBase
             : CalendarViewMode.CompactAgenda;
         _lastAppliedDefaultViewMode = _viewMode;
         _expandedEventKey = null;
+        _sideExpandedEventKey = null;
         _showAllDayEvents = false;
 
+        if (_viewMode == CalendarViewMode.CompactAgenda && _selectedSideDate.HasValue)
+        {
+            CollapseSideDetail(animate: false);
+        }
+
         RenderAll();
-        UpdateLayout();
-        SyncAmbientGlow(_currentGlowColor);
+        AnimateDisclosureReveal(_viewMode == CalendarViewMode.CompactAgenda ? AgendaSectionPanel : MonthSectionBorder);
         ViewModeChanged?.Invoke(_viewMode);
-    }
-
-    private void OnExpandToggleClick(object sender, RoutedEventArgs e)
-    {
-        e.Handled = true;
-        _viewMode = _viewMode == CalendarViewMode.ExpandedMonthAgenda
-            ? CalendarViewMode.MinimalMonth
-            : CalendarViewMode.ExpandedMonthAgenda;
-        _expandedEventKey = null;
-        _showAllDayEvents = false;
-
-        RenderAll();
-        UpdateLayout();
-        SyncAmbientGlow(_currentGlowColor);
     }
 
     private void OnPrevMonthClick(object sender, RoutedEventArgs e)
@@ -1169,9 +863,12 @@ public partial class CalendarWidget : WidgetWindowBase
         var today = _lastRenderedToday;
         _displayYear = today.Year;
         _displayMonth = today.Month;
-        _selectedDate = today;
-        _expandedEventKey = null;
-        _showAllDayEvents = false;
+        if (_selectedSideDate.HasValue)
+        {
+            _selectedSideDate = today;
+            _sideExpandedEventKey = null;
+        }
+
         RenderAll();
         RequestDateRangeIfNeeded();
     }
@@ -1179,10 +876,16 @@ public partial class CalendarWidget : WidgetWindowBase
     private void OnToggleAllEventsClick(object sender, RoutedEventArgs e)
     {
         e.Handled = true;
+        var firstAddedChild = AgendaItemsPanel.Children.Count;
         _showAllDayEvents = !_showAllDayEvents;
         RenderAll();
-        UpdateLayout();
-        SyncAmbientGlow(_currentGlowColor);
+        if (_showAllDayEvents)
+        {
+            for (var i = firstAddedChild; i < AgendaItemsPanel.Children.Count; i++)
+            {
+                AnimateDisclosureReveal(AgendaItemsPanel.Children[i]);
+            }
+        }
     }
 
     private void OnOpenSettingsClick(object sender, RoutedEventArgs e)
@@ -1197,55 +900,6 @@ public partial class CalendarWidget : WidgetWindowBase
         if (_snapshot?.SyncState == CalendarSyncState.AuthFailed)
         {
             OpenSettingsRequested?.Invoke();
-        }
-    }
-
-    private static bool TryValidateHttpUrl(string? rawUrl, out Uri? validatedUri)
-    {
-        validatedUri = null;
-        if (string.IsNullOrWhiteSpace(rawUrl))
-        {
-            return false;
-        }
-
-        if (!Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out var uri))
-        {
-            return false;
-        }
-
-        if (string.IsNullOrWhiteSpace(uri.Host))
-        {
-            return false;
-        }
-
-        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        validatedUri = uri;
-        return true;
-    }
-
-    private static void OpenSafeUrl(string? rawUrl)
-    {
-        if (!TryValidateHttpUrl(rawUrl, out var uri) || uri is null)
-        {
-            AppLogger.Warn("CalendarWidget blocked non-HTTP(S) action URL.");
-            return;
-        }
-
-        try
-        {
-            Process.Start(new ProcessStartInfo(uri.AbsoluteUri)
-            {
-                UseShellExecute = true
-            });
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warn($"CalendarWidget failed to open URL ({uri.Host}): {ex.Message}");
         }
     }
 }

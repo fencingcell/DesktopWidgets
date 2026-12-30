@@ -192,7 +192,7 @@ public sealed class LiquidGlassLensEffect : ShaderEffect
 
     public static readonly DependencyProperty CardGeomProperty =
         DependencyProperty.Register(nameof(CardGeom), typeof(Point4D), typeof(LiquidGlassLensEffect),
-            new UIPropertyMetadata(new Point4D(280, 140, 20, 22), PixelShaderConstantCallback(0)));
+            new UIPropertyMetadata(new Point4D(280, 140, 24, 24), PixelShaderConstantCallback(0)));
 
     public static readonly DependencyProperty PointerStateProperty =
         DependencyProperty.Register(nameof(PointerState), typeof(Point4D), typeof(LiquidGlassLensEffect),
