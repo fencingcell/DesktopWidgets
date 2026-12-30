@@ -1,8 +1,10 @@
 # DesktopWidgets — Windows 11 动态壁纸叠加透明小组件设计文档
 
-**日期**：2026-12-27  
+**日期**：2026-12-27（2026-12-29 补充统一视觉基准索引）
 **目标平台**：Windows 11（重点兼容 24H2 / 25H2 Build 26200 Raised Desktop 架构）  
 **技术栈**：.NET 10 + WPF（单进程、免管理员权限运行、原生 Win32 + WinRT）
+
+> **统一 UI 与布局设计基准说明**：本文档记录了项目初版（V1）的总体架构设计。自 V2 起，全项目的视觉、布局、同心圆角与交互规范已统一升级并收口至 [docs/design-system.md](../../design-system.md)（权威基线：[Apple Human Interface Guidelines — Layout](https://developer.apple.com/design/human-interface-guidelines/layout)）。**后续所有新功能与界面改动均以 `docs/design-system.md` 为唯一设计基准。**
 
 ---
 
@@ -116,7 +118,10 @@ DesktopWidgets.sln
 
 ## 5. 视觉设计、配置管理与托盘交互
 
-### 5.1 视觉规范（Glassmorphism Frost HUD）
+### 5.1 视觉规范（已升级为 Apple HIG Layout × Dark Smoked Liquid Glass）
+
+> **注意**：以下为 V1 初版草稿说明；现行强制视觉与布局统一标准（`24px` 同心超圆角、`12px` 四边等距与 `12px` 内槽、4pt 网格、去盒化发丝分组、渐进式披露、独立伴生浮层与微交互规范）请一律参照 [docs/design-system.md](../../design-system.md) 及 [Apple Human Interface Guidelines — Layout](https://developer.apple.com/design/human-interface-guidelines/layout)。
+
 - **两套内置主题**：
   - **深烟灰玻璃（DarkFrost，默认）**：半透明暗底（默认不透明度 `0.62`，用户可在 `0.00–0.90` 间连续调节）+ `1px` 内高光描边（`#24FFFFFF`）+ Win11 原生圆角 + 轻微文字阴影，保证亮/暗动态壁纸下文字均清晰可读；默认开启实时 Acrylic 背景模糊并可一键关闭。
   - **浅色霜白（LightFrost）**：适配纯浅色/极简壁纸。

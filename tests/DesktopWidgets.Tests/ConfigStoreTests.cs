@@ -240,4 +240,34 @@ public sealed class ConfigStoreTests : IDisposable
         Assert.Equal("https://calendar.example.com/1.ics", reloaded.Calendar.Subscriptions[0].Url);
         Assert.Equal("#10B981", reloaded.Calendar.Subscriptions[0].ColorHex);
     }
+
+    [Fact]
+    public void SearchConfig_DefaultsAndLegacyJsonNormalization_WorkSafely()
+    {
+        var path = Path.Combine(_tempDir, "config-search.json");
+        File.WriteAllText(path, """{"General":{"ConfigVersion":3,"Theme":"DarkFrost","CardWidth":300}}""");
+        var store = new ConfigStore(path);
+
+        var cfg = store.Load();
+        Assert.Equal(WidgetTheme.DarkFrost, cfg.General.Theme);
+        Assert.Equal(300.0, cfg.General.CardWidth);
+        Assert.NotNull(cfg.Search);
+        Assert.True(cfg.Search.Enabled);
+        Assert.False(cfg.Search.AllowGlobalTrigger);
+        Assert.Equal(SearchConfig.DefaultTriggerDistancePx, cfg.Search.TriggerDistancePx);
+        Assert.Equal(SearchWebEngine.Bing, cfg.Search.DefaultEngine);
+        Assert.False(cfg.Search.EnableHotkey);
+        Assert.Equal("Alt+Space", cfg.Search.HotkeyGesture);
+        Assert.Empty(cfg.Search.ExcludedProcesses);
+
+        cfg.Search.TriggerDistancePx = 999;
+        cfg.Search.ExcludedProcesses = [" Blender.exe ", "CS2", "blender", ""];
+        cfg.Search.CustomSearchUrlTemplate = "javascript:alert(1)";
+        store.Save(cfg);
+
+        var reloaded = store.Load();
+        Assert.Equal(SearchConfig.MaxTriggerDistancePx, reloaded.Search.TriggerDistancePx);
+        Assert.Equal(["Blender", "CS2"], reloaded.Search.ExcludedProcesses);
+        Assert.Equal(string.Empty, reloaded.Search.CustomSearchUrlTemplate);
+    }
 }

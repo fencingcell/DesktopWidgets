@@ -1,56 +1,71 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <SolidColorBrush x:Key="CanvasBg" Color="#0C1018" />
-    <SolidColorBrush x:Key="SidebarBg" Color="#C0101521" />
-    <SolidColorBrush x:Key="CardBorder" Color="#52637D9E" />
+    <SolidColorBrush x:Key="SidebarBg" Color="#6E0E1522" />
     <SolidColorBrush x:Key="DividerBrush" Color="#325D789C" />
-    <SolidColorBrush x:Key="InputBg" Color="#D9151C2B" />
-    <SolidColorBrush x:Key="InputBorder" Color="#465976" />
-    <SolidColorBrush x:Key="InputFocusBorder" Color="#7CC9FF" />
+    <SolidColorBrush x:Key="RailDividerBrush" Color="#2894B8E0" />
+    <SolidColorBrush x:Key="InputBg" Color="#A6151E2E" />
+    <SolidColorBrush x:Key="InputBorder" Color="#4A6282" />
+    <SolidColorBrush x:Key="InputFocusBorder" Color="#4DA6FF" />
     <SolidColorBrush x:Key="TextPrimary" Color="#EEF3FA" />
     <SolidColorBrush x:Key="TextSecondary" Color="#B4C4D9" />
-    <SolidColorBrush x:Key="TextMuted" Color="#9CADC7" />
-    <SolidColorBrush x:Key="AccentBlue" Color="#85D3FF" />
-    <SolidColorBrush x:Key="AccentViolet" Color="#C4ACFF" />
+    <SolidColorBrush x:Key="TextMuted" Color="#96A8C4" />
+    <SolidColorBrush x:Key="AccentBlue" Color="#62BDFF" />
+    <SolidColorBrush x:Key="AccentViolet" Color="#B8A4FF" />
     <SolidColorBrush x:Key="AccentWarm" Color="#FFC28A" />
-    <SolidColorBrush x:Key="SuccessInk" Color="#86E7B0" />
+    <SolidColorBrush x:Key="SuccessInk" Color="#6EE7A8" />
     <SolidColorBrush x:Key="WarningInk" Color="#FFD477" />
-    <SolidColorBrush x:Key="DangerInk" Color="#FFA7B8" />
-    <SolidColorBrush x:Key="SelectionBg" Color="#4D386EAB" />
-    <SolidColorBrush x:Key="HoverBg" Color="#FF202C42" />
-    <SolidColorBrush x:Key="SelectedBg" Color="#D6233856" />
-    <SolidColorBrush x:Key="SelectedBorder" Color="#5576A1" />
-    <SolidColorBrush x:Key="ControlBg" Color="#B3263550" />
-    <SolidColorBrush x:Key="ControlBorder" Color="#4A607F" />
-    <SolidColorBrush x:Key="PressedBg" Color="#222E46" />
-    <SolidColorBrush x:Key="TrackBg" Color="#30415F" />
+    <SolidColorBrush x:Key="DangerInk" Color="#FF9FB2" />
+    <SolidColorBrush x:Key="SelectionBg" Color="#58386EAB" />
+    <SolidColorBrush x:Key="HoverBg" Color="#28FFFFFF" />
+    <SolidColorBrush x:Key="SelectedBg" Color="#367CB8F5" />
+    <SolidColorBrush x:Key="SelectedBorder" Color="#6298C8F8" />
+    <SolidColorBrush x:Key="ControlBg" Color="#78223149" />
+    <SolidColorBrush x:Key="ControlBorder" Color="#526C8EB8" />
+    <SolidColorBrush x:Key="PressedBg" Color="#90253A59" />
+    <SolidColorBrush x:Key="TrackBg" Color="#4A455D82" />
     <SolidColorBrush x:Key="ThumbBrush" Color="#7894B9" />
     <SolidColorBrush x:Key="ThumbHoverBrush" Color="#98B7DF" />
     <SolidColorBrush x:Key="ThumbPressedBrush" Color="#ACC8EC" />
-    <SolidColorBrush x:Key="SwitchKnob" Color="#DAE7F8" />
+    <SolidColorBrush x:Key="SwitchKnob" Color="#E6EFFA" />
     <SolidColorBrush x:Key="ActionFg" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="ActionBg" Color="#225DA0" />
-    <SolidColorBrush x:Key="ActionHoverBg" Color="#2467AF" />
-    <SolidColorBrush x:Key="ActionPressedBg" Color="#174C83" />
-    <SolidColorBrush x:Key="ActionBorder" Color="#5F9DD9" />
-    <SolidColorBrush x:Key="PopupBg" Color="#172236" />
-    <SolidColorBrush x:Key="ListBg" Color="#C0101725" />
-    <SolidColorBrush x:Key="AltRowBg" Color="#C31E293F" />
-    <SolidColorBrush x:Key="GroupHeaderBg" Color="#C3223048" />
-    <SolidColorBrush x:Key="ReadoutBg" Color="#AD263A53" />
-    <SolidColorBrush x:Key="FocusCue" Color="#9AD6FF" />
+    <SolidColorBrush x:Key="ActionBg" Color="#EB0A84FF" />
+    <SolidColorBrush x:Key="ActionHoverBg" Color="#FF1E90FF" />
+    <SolidColorBrush x:Key="ActionPressedBg" Color="#FF006EE6" />
+    <SolidColorBrush x:Key="ActionBorder" Color="#8870BEFF" />
+    <SolidColorBrush x:Key="PopupBg" Color="#EB172236" />
+    <SolidColorBrush x:Key="ListBg" Color="#78101827" />
+    <SolidColorBrush x:Key="AltRowBg" Color="#581C283E" />
+    <SolidColorBrush x:Key="GroupHeaderBg" Color="#78202F47" />
+    <SolidColorBrush x:Key="ReadoutBg" Color="#8A243854" />
+    <SolidColorBrush x:Key="FocusCue" Color="#62BDFF" />
     <SolidColorBrush x:Key="SpecularEdge" Color="#67AEC8E9" />
+    <SolidColorBrush x:Key="PreviewInnerBg" Color="#48090D16" />
+    <SolidColorBrush x:Key="PreviewTrackBg" Color="#2CFFFFFF" />
 
     <LinearGradientBrush x:Key="SettingsSurfaceBrush" StartPoint="0,0" EndPoint="0.45,1">
-        <GradientStop Color="#D71A2537" Offset="0" />
-        <GradientStop Color="#ED0C111A" Offset="0.52" />
-        <GradientStop Color="#E3111D30" Offset="1" />
+        <GradientStop Color="#96162133" Offset="0" />
+        <GradientStop Color="#AA0C121D" Offset="0.52" />
+        <GradientStop Color="#9E101B2E" Offset="1" />
     </LinearGradientBrush>
 
     <LinearGradientBrush x:Key="CardBg" StartPoint="0,0" EndPoint="0.45,1">
-        <GradientStop Color="#BD223149" Offset="0" />
-        <GradientStop Color="#CB151F30" Offset="0.52" />
-        <GradientStop Color="#C6111929" Offset="1" />
+        <GradientStop Color="#88223149" Offset="0" />
+        <GradientStop Color="#9A141E2F" Offset="0.52" />
+        <GradientStop Color="#94101828" Offset="1" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="PreviewCardBg" StartPoint="0,0" EndPoint="0.75,1">
+        <GradientStop Color="#A8243550" Offset="0" />
+        <GradientStop Color="#B8162032" Offset="0.52" />
+        <GradientStop Color="#B211192A" Offset="1" />
+    </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key="CardBorder" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#72C6E0FF" Offset="0" />
+        <GradientStop Color="#28FFFFFF" Offset="0.45" />
+        <GradientStop Color="#445C7CA4" Offset="0.80" />
+        <GradientStop Color="#58B6D8FF" Offset="1" />
     </LinearGradientBrush>
 
     <RadialGradientBrush x:Key="SettingsReflectionBrush" Center="0.18,-0.1" GradientOrigin="0.18,-0.1" RadiusX="0.85" RadiusY="0.92">

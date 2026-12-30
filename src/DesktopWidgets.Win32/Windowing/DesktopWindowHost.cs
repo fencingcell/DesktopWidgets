@@ -199,4 +199,100 @@ public static class DesktopWindowHost
             Marshal.StructureToPtr(pos, lParam, false);
         }
     }
+
+    public static void ApplyOverlayStyle(
+        IntPtr hwnd,
+        bool noActivate,
+        bool useDarkMode,
+        GlassBackdropMode backdropMode)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        exStyle |= NativeMethods.WS_EX_TOOLWINDOW;
+        exStyle &= ~NativeMethods.WS_EX_APPWINDOW;
+        exStyle &= ~NativeMethods.WS_EX_TRANSPARENT;
+
+        if (noActivate)
+        {
+            exStyle |= NativeMethods.WS_EX_NOACTIVATE;
+        }
+        else
+        {
+            exStyle &= ~NativeMethods.WS_EX_NOACTIVATE;
+        }
+
+        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
+        ApplyCornerAndThemeAttributes(hwnd, useDarkMode, backdropMode);
+
+        NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_TOPMOST,
+            0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+    }
+
+    public static void SetOverlayNoActivate(IntPtr hwnd, bool noActivate)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        var exStyle = NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE).ToInt64();
+        exStyle |= NativeMethods.WS_EX_TOOLWINDOW;
+        exStyle &= ~NativeMethods.WS_EX_APPWINDOW;
+
+        if (noActivate)
+        {
+            exStyle |= NativeMethods.WS_EX_NOACTIVATE;
+        }
+        else
+        {
+            exStyle &= ~NativeMethods.WS_EX_NOACTIVATE;
+        }
+
+        NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE, new IntPtr(exStyle));
+        NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_TOPMOST,
+            0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED);
+    }
+
+    public static void MoveOverlayTopmost(IntPtr hwnd, int xPx, int yPx, bool noActivate)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        var flags = NativeMethods.SWP_NOSIZE | (noActivate ? NativeMethods.SWP_NOACTIVATE : 0u);
+        NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, xPx, yPx, 0, 0, flags);
+    }
+
+    public static void ActivateOverlay(IntPtr hwnd)
+    {
+        if (hwnd == IntPtr.Zero) return;
+
+        var fg = NativeMethods.GetForegroundWindow();
+        var fgThread = fg != IntPtr.Zero ? NativeMethods.GetWindowThreadProcessId(fg, out _) : 0u;
+        var curThread = NativeMethods.GetCurrentThreadId();
+        var attached = false;
+
+        try
+        {
+            if (fgThread != 0 && fgThread != curThread)
+            {
+                attached = NativeMethods.AttachThreadInput(curThread, fgThread, true);
+            }
+
+            NativeMethods.BringWindowToTop(hwnd);
+            NativeMethods.SetForegroundWindow(hwnd);
+            NativeMethods.SetActiveWindow(hwnd);
+        }
+        finally
+        {
+            if (attached)
+            {
+                NativeMethods.AttachThreadInput(curThread, fgThread, false);
+            }
+        }
+    }
+
+    public static IntPtr GetForegroundWindowHandle() => NativeMethods.GetForegroundWindow();
 }

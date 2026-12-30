@@ -11,6 +11,8 @@ public sealed class TrayController : IDisposable
     private readonly NotifyIcon _notifyIcon;
     private readonly ContextMenuStrip _menu;
     private readonly ToolStripMenuItem _lockItem;
+    private readonly ToolStripMenuItem _openSearchItem;
+    private readonly ToolStripMenuItem _searchToggleItem;
     private readonly ToolStripMenuItem _widgetsMenu;
     private readonly ToolStripMenuItem _sysItem;
     private readonly ToolStripMenuItem _mediaItem;
@@ -27,6 +29,8 @@ public sealed class TrayController : IDisposable
     private bool _suppressChecks;
 
     public event Action? ToggleLockRequested;
+    public event Action? OpenSearchRequested;
+    public event Action<bool>? SearchToggleRequested;
     public event Action<string, bool>? WidgetToggleRequested;
     public event Action? RefreshAllRequested;
     public event Action? ResetLayoutRequested;
@@ -40,6 +44,18 @@ public sealed class TrayController : IDisposable
         _menu = new ContextMenuStrip();
         _lockItem = new ToolStripMenuItem("Lock Layout") { Font = new Font(_menu.Font, FontStyle.Bold) };
         _lockItem.Click += (_, _) => ToggleLockRequested?.Invoke();
+
+        _openSearchItem = new ToolStripMenuItem("Quick Search");
+        _openSearchItem.Click += (_, _) => OpenSearchRequested?.Invoke();
+
+        _searchToggleItem = new ToolStripMenuItem("Pull-Down Search") { CheckOnClick = true };
+        _searchToggleItem.CheckedChanged += (_, _) =>
+        {
+            if (!_suppressChecks)
+            {
+                SearchToggleRequested?.Invoke(_searchToggleItem.Checked);
+            }
+        };
 
         _widgetsMenu = new ToolStripMenuItem("Widgets");
         _sysItem = CreateToggleItem("System Monitor", "system");
@@ -66,6 +82,8 @@ public sealed class TrayController : IDisposable
         _menu.Items.AddRange(
         [
             _lockItem,
+            _openSearchItem,
+            _searchToggleItem,
             new ToolStripSeparator(),
             _widgetsMenu,
             _refreshItem,
@@ -102,6 +120,9 @@ public sealed class TrayController : IDisposable
             var locked = config.General.LayoutLocked;
 
             _lockItem.Text = locked ? s.TrayUnlockMenu : s.TrayLockMenu;
+            _openSearchItem.Text = s.TrayOpenSearch;
+            _searchToggleItem.Text = s.TraySearchEnabled;
+            _searchToggleItem.Checked = config.Search.Enabled;
             var tooltip = locked ? s.TrayLockedTooltip : s.TrayEditTooltip;
             _notifyIcon.Text = tooltip.Length > 63 ? tooltip[..63] : tooltip;
 

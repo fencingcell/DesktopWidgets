@@ -113,7 +113,7 @@ public sealed class DesktopBackdropService : IDisposable
 
     public void Invalidate() => _gate.Invalidate();
 
-    public async Task RequestCaptureAsync(IReadOnlyList<WidgetWindowBase> cards)
+    public async Task RequestCaptureAsync(IReadOnlyList<IBackdropTarget> cards)
     {
         if (_disposed) return;
         _diagnostics?.Request(_gate.Busy);
@@ -154,7 +154,7 @@ public sealed class DesktopBackdropService : IDisposable
         }
     }
 
-    private void ApplyLiveFrame(DesktopBackdropFrame frame, IReadOnlyList<WidgetWindowBase> cards)
+    private void ApplyLiveFrame(DesktopBackdropFrame frame, IReadOnlyList<IBackdropTarget> cards)
     {
         bool resized = _frame is null || frame.Width != PixelWidth || frame.Height != PixelHeight ||
             frame.OriginX != OriginX || frame.OriginY != OriginY;
@@ -164,7 +164,7 @@ public sealed class DesktopBackdropService : IDisposable
 
         var whole = new PixelRect(0, 0, PixelWidth, PixelHeight);
         bool moving = _moving is not null && Stopwatch.GetElapsedTime(_lastMove).TotalMilliseconds < 250;
-        var regions = resized || moving || cards.Any(c => c.IsUserDragging || c.IsReflowing)
+        var regions = resized || moving || cards.Any(c => c.IsBackdropMoving)
             ? [whole]
             : BackdropRegionPlanner.Group(cards.Where(c => c.NeedsBackdrop)
                 .Select(c => c.GetBackdropSample()?.Pixels ?? whole));

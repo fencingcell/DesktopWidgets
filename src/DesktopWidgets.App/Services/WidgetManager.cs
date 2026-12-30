@@ -21,11 +21,21 @@ namespace DesktopWidgets.App.Services;
 
 public enum SettingsSection
 {
-    Appearance,
-    WeatherApi,
-    Calendar,
+    AllWidgets,
+    SystemMonitor,
+    Media,
+    Audio,
     Wireless,
-    Layout
+    Weather,
+    SunMoon,
+    Calendar,
+    CustomApi,
+    Search,
+    General,
+    // Legacy aliases preserved for compatibility
+    Appearance = General,
+    WeatherApi = Weather,
+    Layout = General
 }
 
 public sealed class WidgetManager : IDisposable
@@ -48,6 +58,7 @@ public sealed class WidgetManager : IDisposable
     private readonly CalDavSyncService _calendarSyncService;
     private readonly CalendarCacheStore _calendarCacheStore;
     private readonly TrayController _tray;
+    private readonly SpotlightCoordinator _spotlightCoordinator;
     private readonly CancellationTokenSource _cts = new();
 
     private readonly DispatcherTimer _backdropTimer;
@@ -102,7 +113,9 @@ public sealed class WidgetManager : IDisposable
 
     public AppConfig CurrentConfig => _config;
     public IReadOnlyList<WirelessDeviceBattery> LastBatteryDevices => _lastBatteryDevices;
+    public WeatherSnapshot? LastWeather => _lastWeather;
     public CalendarSnapshot? LastCalendarSnapshot => _lastCalendarSnapshot;
+    public string? SpotlightHotkeyConflict => _spotlightCoordinator.HotkeyConflictGesture;
 
     public WidgetManager()
     {
@@ -143,11 +156,16 @@ public sealed class WidgetManager : IDisposable
 
         _tray = new TrayController();
         _tray.ToggleLockRequested += ToggleLayoutLock;
+        _tray.OpenSearchRequested += OpenSpotlightSearch;
+        _tray.SearchToggleRequested += ToggleSpotlightSearch;
         _tray.WidgetToggleRequested += ToggleBuiltInWidget;
         _tray.RefreshAllRequested += () => _ = RefreshAllDataAsync(forceCustomApis: true);
         _tray.ResetLayoutRequested += ResetRightStackLayout;
         _tray.OpenSettingsRequested += () => OpenSettings();
         _tray.ExitRequested += () => WpfApp.Current.Shutdown();
+
+        _spotlightCoordinator = new SpotlightCoordinator(_config, _configStore.ConfigPath, _backdropService, _fullscreenDetector);
+        _spotlightCoordinator.BackdropDemandChanged += RefreshVisibility;
 
         _metricsIntervalSeconds = Math.Clamp(_config.General.SystemRefreshSeconds, 1, 10);
 
@@ -210,6 +228,7 @@ public sealed class WidgetManager : IDisposable
             RefreshVisibility();
         };
         _pinGuard.VisibilityChanged += ScheduleVisibilityCheck;
+        _pinGuard.ForegroundWindowChanged += _spotlightCoordinator.OnForegroundWindowChanged;
         _scheduler.PauseStateChanged += OnPauseChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
@@ -231,6 +250,7 @@ public sealed class WidgetManager : IDisposable
         _lastCalendarSnapshot = _calendarCacheStore.Load();
 
         ReconcileAllWidgets(forceDefaultStackIfUnset: true);
+        _spotlightCoordinator.Start();
         _tray.SyncState(_config);
 
         _ = Task.Run(() => RunSteadyMetricsLoopAsync(_cts.Token));
@@ -293,6 +313,7 @@ public sealed class WidgetManager : IDisposable
         if (changes.Weather) _lastAutoLocationUtc = DateTimeOffset.MinValue;
 
         ReconcileAllWidgets(forceDefaultStackIfUnset: true, changes);
+        _spotlightCoordinator.ApplyConfig(_config);
         if (lyricsKeyChanged) _mediaWidget?.RefreshLyrics(force: true);
         _tray.SyncState(_config);
         if (changes.CustomApis) _ = RefreshDueCustomApisAsync(forceAll: true);
@@ -410,7 +431,7 @@ public sealed class WidgetManager : IDisposable
         _configStore.Save(_config);
     }
 
-    public void OpenSettings(SettingsSection initialSection = SettingsSection.Appearance)
+    public void OpenSettings(SettingsSection initialSection = SettingsSection.AllWidgets)
     {
         if (_settingsWindow is not null)
         {
@@ -426,6 +447,39 @@ public sealed class WidgetManager : IDisposable
         _settingsWindow = new SettingsWindow(this, initialSection);
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
+    }
+
+    public (double Left, double Top)? PlaceWidgetAt(
+        string widgetId,
+        double targetLeftDip,
+        double targetTopDip,
+        IReadOnlyList<ScreenRect> screens,
+        ScreenRect primary)
+    {
+        var placement = GetPlacementForWidget(widgetId);
+        if (placement is null) return null;
+
+        var estHeight = EstimateDefaultHeight(widgetId);
+        var (clampedLeft, clampedTop) = WindowBoundsClamper.Clamp(
+            targetLeftDip,
+            targetTopDip,
+            _config.General.CardWidth,
+            estHeight,
+            screens,
+            primary);
+
+        clampedLeft = Math.Round(clampedLeft);
+        clampedTop = Math.Round(clampedTop);
+        placement.Enabled = true;
+        placement.Left = clampedLeft;
+        placement.Top = clampedTop;
+        _restingLefts[widgetId] = clampedLeft;
+        _restingTops[widgetId] = clampedTop;
+
+        ReconcileAllWidgets(forceDefaultStackIfUnset: false);
+        _tray.SyncState(_config);
+        _configStore.Save(_config);
+        return (clampedLeft, clampedTop);
     }
 
     public string ProtectCredential(string plaintext)
@@ -516,6 +570,19 @@ public sealed class WidgetManager : IDisposable
     public Task<CustomApiSnapshot> TestCustomApiAsync(CustomApiWidgetConfig cfg, CancellationToken ct = default)
         => _customApiClient.TestFetchAsync(cfg, ct);
 
+    public void OpenSpotlightSearch() => _spotlightCoordinator.OpenManually();
+
+    public Task<int> RefreshSpotlightCatalogAsync(CancellationToken ct = default)
+        => _spotlightCoordinator.RefreshCatalogAsync(ct);
+
+    private void ToggleSpotlightSearch(bool enabled)
+    {
+        _config.Search.Enabled = enabled;
+        _configStore.Save(_config);
+        _spotlightCoordinator.ApplyConfig(_config);
+        _tray.SyncState(_config);
+    }
+
     private void ToggleBuiltInWidget(string widgetId, bool enabled)
     {
         switch (widgetId)
@@ -531,6 +598,7 @@ public sealed class WidgetManager : IDisposable
 
         _configStore.Save(_config);
         ReconcileAllWidgets(forceDefaultStackIfUnset: true);
+        _spotlightCoordinator.Start();
         _tray.SyncState(_config);
     }
 
@@ -578,7 +646,7 @@ public sealed class WidgetManager : IDisposable
                 };
                 _mediaWidget.LyricsSettingsRequested += () =>
                 {
-                    OpenSettings(SettingsSection.Layout);
+                    OpenSettings(SettingsSection.Media);
                     _settingsWindow?.RevealLyricsSettings();
                 };
             }
@@ -1147,6 +1215,7 @@ public sealed class WidgetManager : IDisposable
 
     private void OnPauseChanged(object? sender, bool paused)
     {
+        _spotlightCoordinator.SetSystemPaused(paused);
         RefreshVisibility();
         if (paused || _disposed) return;
         if (_batteryDue) _ = RefreshBatteryAsync();
@@ -1207,7 +1276,7 @@ public sealed class WidgetManager : IDisposable
         UpdateMixerTimer();
 
         var run = !paused && _config.General.BackdropMode == GlassBackdropMode.CrystalLiquid &&
-            cards.Any(w => w.NeedsBackdrop);
+            (cards.Any(w => w.NeedsBackdrop) || _spotlightCoordinator.IsBackdropDemanded);
         if (changed || run != _backdropTimer.IsEnabled)
         {
             _backdropService.Invalidate();
@@ -1225,11 +1294,20 @@ public sealed class WidgetManager : IDisposable
             cards.Add(_calendarWidget.SideDetailWindow);
         }
         cards.RemoveAll(w => !w.NeedsBackdrop);
-        if (cards.Count == 0) return;
-        var desiredMs = cards.Any(w => w.IsInteractiveActive) ? 66 : 125;
+
+        var targets = new List<IBackdropTarget>(cards.Count + 1);
+        targets.AddRange(cards);
+        if (_spotlightCoordinator.IsBackdropDemanded)
+        {
+            targets.Add(_spotlightCoordinator.OverlayBackdropTarget);
+        }
+        if (targets.Count == 0) return;
+
+        var interactive = cards.Any(w => w.IsInteractiveActive) || _spotlightCoordinator.OverlayBackdropTarget.IsBackdropMoving;
+        var desiredMs = interactive ? 66 : 125;
         if ((int)_backdropTimer.Interval.TotalMilliseconds != desiredMs)
             _backdropTimer.Interval = TimeSpan.FromMilliseconds(desiredMs);
-        _ = _backdropService.RequestCaptureAsync(cards);
+        _ = _backdropService.RequestCaptureAsync(targets);
     }
 
     private void OnDeviceHardwareChanged()
@@ -1381,6 +1459,7 @@ public sealed class WidgetManager : IDisposable
         _weatherWidget?.ApplyLanguage(language);
         _sunMoonWidget?.ApplyLanguage(language);
         _calendarWidget?.ApplyLanguage(language);
+        _spotlightCoordinator.ApplyLanguage(language);
         foreach (var api in _customApiWidgets.Values)
         {
             api.ApplyLanguage(language);
@@ -1871,6 +1950,7 @@ public sealed class WidgetManager : IDisposable
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         _pinGuard.VisibilityChanged -= ScheduleVisibilityCheck;
+        _pinGuard.ForegroundWindowChanged -= _spotlightCoordinator.OnForegroundWindowChanged;
         _scheduler.PauseStateChanged -= OnPauseChanged;
         _visibilityTimer.Stop();
         _cts.Cancel();
@@ -1893,6 +1973,7 @@ public sealed class WidgetManager : IDisposable
         }
 
         _tray.Dispose();
+        _spotlightCoordinator.Dispose();
         _pinGuard.Dispose();
         _backdropService.Dispose();
         _mediaProvider?.Dispose();

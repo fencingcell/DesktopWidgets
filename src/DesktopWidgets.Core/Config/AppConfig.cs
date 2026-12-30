@@ -59,6 +59,32 @@ public enum CalendarViewMode
     ExpandedMonthAgenda
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum SearchWebEngine
+{
+    Bing,
+    Google,
+    Baidu,
+    Custom
+}
+
+public sealed class SearchConfig
+{
+    public const int MinTriggerDistancePx = 48;
+    public const int MaxTriggerDistancePx = 160;
+    public const int DefaultTriggerDistancePx = 84;
+    public const string DefaultHotkeyGesture = "Alt+Space";
+
+    public bool Enabled { get; set; } = true;
+    public bool AllowGlobalTrigger { get; set; } = false;
+    public int TriggerDistancePx { get; set; } = DefaultTriggerDistancePx;
+    public SearchWebEngine DefaultEngine { get; set; } = SearchWebEngine.Bing;
+    public string CustomSearchUrlTemplate { get; set; } = string.Empty;
+    public bool EnableHotkey { get; set; } = false;
+    public string HotkeyGesture { get; set; } = DefaultHotkeyGesture;
+    public List<string> ExcludedProcesses { get; set; } = [];
+}
+
 public sealed class IcloudCalDavConfig
 {
     public bool Enabled { get; set; } = false;
@@ -171,6 +197,7 @@ public sealed partial class AppConfig
     public WeatherConfig Weather { get; set; } = new();
     public BatteryConfig Battery { get; set; } = new();
     public CalendarConfig Calendar { get; set; } = new();
+    public SearchConfig Search { get; set; } = new();
     public List<CustomApiWidgetConfig> CustomApis { get; set; } = [];
 
     public static AppConfig CreateDefault()
@@ -194,6 +221,7 @@ public sealed partial class AppConfig
         Weather ??= new WeatherConfig();
         Battery ??= new BatteryConfig();
         Calendar ??= new CalendarConfig();
+        Search ??= new SearchConfig();
         CustomApis ??= [];
 
         if (General.ConfigVersion < GeneralConfig.CurrentConfigVersion)
@@ -305,6 +333,33 @@ public sealed partial class AppConfig
             api.Fields ??= [];
             api.Placement ??= new WidgetPlacement { Enabled = true, ClickThroughWhenLocked = true };
         }
+
+        Search.TriggerDistancePx = Math.Clamp(Search.TriggerDistancePx, SearchConfig.MinTriggerDistancePx, SearchConfig.MaxTriggerDistancePx);
+        var trimmedTemplate = Search.CustomSearchUrlTemplate?.Trim() ?? string.Empty;
+        Search.CustomSearchUrlTemplate = DesktopWidgets.Core.Search.SearchQueryRouter.IsValidCustomSearchTemplate(trimmedTemplate)
+            ? trimmedTemplate
+            : string.Empty;
+        Search.HotkeyGesture = string.IsNullOrWhiteSpace(Search.HotkeyGesture)
+            ? SearchConfig.DefaultHotkeyGesture
+            : Search.HotkeyGesture.Trim();
+
+        Search.ExcludedProcesses ??= [];
+        var seenProcesses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var normalizedProcesses = new List<string>(Search.ExcludedProcesses.Count);
+        foreach (var rawProc in Search.ExcludedProcesses)
+        {
+            var proc = rawProc?.Trim();
+            if (string.IsNullOrWhiteSpace(proc)) continue;
+            if (proc.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                proc = proc[..^4].Trim();
+            }
+            if (!string.IsNullOrWhiteSpace(proc) && seenProcesses.Add(proc))
+            {
+                normalizedProcesses.Add(proc);
+            }
+        }
+        Search.ExcludedProcesses = normalizedProcesses;
     }
 
     [GeneratedRegex("^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")]

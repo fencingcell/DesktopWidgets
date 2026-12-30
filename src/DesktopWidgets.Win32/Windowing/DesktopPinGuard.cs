@@ -20,6 +20,7 @@ public sealed class DesktopPinGuard : IDisposable
     private IntPtr _windowHook;
     private IntPtr _locationHook;
     public event Action? VisibilityChanged;
+    public event Action<IntPtr>? ForegroundWindowChanged;
     private bool _disposed;
 
     public DesktopPinGuard(Action<Action> dispatchToUi)
@@ -111,6 +112,7 @@ public sealed class DesktopPinGuard : IDisposable
         if (_disposed || hwnd == IntPtr.Zero) return;
 
         VisibilityChanged?.Invoke();
+        ForegroundWindowChanged?.Invoke(hwnd);
         var cls = NativeMethods.GetWindowClassName(hwnd);
         if (string.Equals(cls, "Progman", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(cls, "WorkerW", StringComparison.OrdinalIgnoreCase))

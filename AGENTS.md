@@ -15,6 +15,8 @@
 4. **发现泄露立即阻断**：
    - 检查命中任何敏感信息时，必须先彻底清理并复检通过后才允许提交/推送；若不慎已推送，立即向用户如实报告并在用户确认后重写提交历史抹除。
 
-## 2. 项目工程规范参考
+## 2. 项目工程与设计规范参考（强制）
 
-- 架构边界（`Core` 零 WPF/Win32/NuGet 依赖、免 UAC、零警告零错误编译与全量单元测试门槛）遵循根目录 `PROJECT_GUIDE.md`。
+- **架构与工程红线**（`Core` 零 WPF/Win32/NuGet 依赖、免 UAC、零警告零错误编译与全量单元测试门槛）：遵循根目录 `PROJECT_GUIDE.md`。
+- **统一 UI 与布局设计规范（所有界面设计与改版必遵）**：遵循 `docs/design-system.md`（以 [Apple Human Interface Guidelines — Layout](https://developer.apple.com/design/human-interface-guidelines/layout) 为权威基线，统一同心圆角、4pt 网格、去盒化分组、渐进式披露、宽度自适应、双语排版与交互微动效）。
+- **媒体歌词匹配与排障规范**：维护 Apple Music SMTC 字段解析与 LRCLIB 在线匹配/缓存逻辑前，先查阅 `docs/lyrics-matching-maintenance.md`。

@@ -19,7 +19,7 @@ using FormsScreen = System.Windows.Forms.Screen;
 
 namespace DesktopWidgets.App.Views;
 
-public abstract class WidgetWindowBase : Window
+public abstract class WidgetWindowBase : Window, IBackdropTarget
 {
     private const int WmWindowPosChanging = 0x0046;
     private const int WmDeviceChange = 0x0219;
@@ -108,6 +108,9 @@ public abstract class WidgetWindowBase : Window
     internal bool IsReflowing => _activeTopAnimTarget.HasValue || _horizontalMorphActive;
     internal bool IsOccluded { get; private set; }
     internal bool NeedsBackdrop => IsVisible && !_isAutoHidden && !IsOccluded && _lensEffect is not null;
+    bool IBackdropTarget.NeedsBackdrop => NeedsBackdrop;
+    bool IBackdropTarget.IsBackdropMoving => IsUserDragging || IsReflowing;
+    BackdropSample? IBackdropTarget.GetBackdropSample() => GetBackdropSample();
 
     internal void SetOccluded(bool covered)
     {

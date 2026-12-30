@@ -2,7 +2,7 @@
 
 > 本文档沉淀了 **DesktopWidgets**（Windows 11 + Wallpaper Engine 叠加液态玻璃小组件套件）的工程标准、核心架构决策、真机避坑记录，以及后续扩展新小组件（或新无线设备电量协议）的标准步骤与代码模板。
 >
-> **最后更新**：2026-12-28（覆盖 6 大内置液态玻璃组件 + 自定义 JSON API、免提权 CPU/GPU 温度与整机功耗、中/英无重启热切换、深色 Fluent 侧边栏设置与定制图标、自动隐藏空缺补位）
+> **最后更新**：2026-12-29（覆盖 7 大内置液态玻璃组件 + 自定义 JSON API、Apple HIG Layout 统一设计规范、Apple Music / LRCLIB 歌词匹配与缓存、免提权 CPU/GPU 温度与整机功耗、中/英无重启热切换、跟随系统的明暗设置与定制图标、自动隐藏空缺补位）
 
 ---
 
@@ -28,10 +28,13 @@ DesktopWidgets.sln
 │       ├── Services/             # WidgetManager、DesktopBackdropService、ThemeManager、TrayController
 │       └── Views/                # WidgetWindowBase + 7 类卡片视图 + SettingsWindow + 定制矢量/滑条控件
 ├── tests/
-│   └── DesktopWidgets.Tests/     # net10.0 —— xUnit 单元测试（当前 70 项，覆盖全部 Core 纯逻辑与协议解析）
-├── docs/superpowers/
-│   ├── specs/                    # 各功能设计规格文档
-│   └── plans/                    # 实施计划文档
+│   └── DesktopWidgets.Tests/     # net10.0 —— xUnit 单元测试，覆盖 Core 纯逻辑与协议解析
+├── docs/
+│   ├── design-system.md          # 全项目统一 UI 与布局设计规范（基于 Apple HIG Layout，所有界面设计必遵）
+│   ├── lyrics-matching-maintenance.md # 媒体歌词匹配与排障维护手册（Apple Music SMTC & LRCLIB）
+│   └── superpowers/
+│       ├── specs/                # 各功能历史设计规格文档
+│       └── plans/                # 实施计划与性能实测文档
 ├── start-widgets.bat             # 一键启动脚本（无构建产物时自动编译 Release）
 ├── LICENSE                       # MIT 开源协议
 ├── README.md                     # 使用说明
@@ -45,11 +48,14 @@ DesktopWidgets.sln
 4. **配置容错与平滑升级**：配置保存于 `%AppData%\DesktopWidgets\config.json`（若 `.exe` 同目录存在 `config.json` 自动切换便携模式）。采用先写 `.tmp` 再原子替换策略；遇到损坏 JSON 自动备份为 `.bak` 并恢复默认；默认参数结构性变更时谨慎递增 `GeneralConfig.CurrentConfigVersion`（新增可选卡片字段优先通过 `Normalize()` 补全默认值，避免重置老用户主题与布局）。
 5. **全链路双语热切换**：所有新增用户可见文案（卡片、托盘、设置、天气/天象描述、提示语）必须同步登记在 `AppStrings.cs` 的 `ZhCN` 与 `EnUS` 记录中，并通过 `LocalizationTests` 校验非空与差异，禁止在 XAML/CS 中硬编码单语文本。
 6. **自动隐藏必须走基类 `SetAutoHidden`**：条件隐藏类卡片（如无音乐隐藏、无无线设备隐藏）禁止直接手写 `Opacity = 0`，必须调用 `WidgetWindowBase.SetAutoHidden(bool)`，以保证 Win32 命中释放、`DesktopPinGuard` 联动与下方卡片自动上移补位。
-7. **代码质量门槛**：每次提交必须满足 `dotnet build DesktopWidgets.sln -c Release -m:1` **0 警告 0 错误**，且 `dotnet test tests\DesktopWidgets.Tests\DesktopWidgets.Tests.csproj -c Release` **100% 通过**。
+7. **统一 UI 与布局设计基准**：所有新增小组件、现有卡片改版、伴生浮层与设置界面必须统一参照 [docs/design-system.md](./docs/design-system.md)（基于 [Apple Human Interface Guidelines — Layout](https://developer.apple.com/design/human-interface-guidelines/layout)），确保视觉层级、同心圆角、4pt 网格、去盒化分组、渐进式披露与微交互长期一致。
+8. **代码质量门槛**：每次提交必须满足 `dotnet build DesktopWidgets.sln -c Release -m:1` **0 警告 0 错误**，且 `dotnet test tests\DesktopWidgets.Tests\DesktopWidgets.Tests.csproj -c Release` **100% 通过**。
 
 ---
 
-### 1.2 视觉与交互设计标准（Dark Smoked Liquid Glass）
+### 1.2 视觉与交互设计标准（Dark Smoked Liquid Glass × Apple HIG Layout）
+
+> **完整设计规范与强制验收清单**：见 [docs/design-system.md](./docs/design-system.md)（权威参考：[Apple Human Interface Guidelines — Layout](https://developer.apple.com/design/human-interface-guidelines/layout)）。今后所有界面设计与改版须优先对照该文档执行。
 
 所有小组件卡片、设置窗与图标必须严格遵守统一视觉规范，保证在深色/暗系 Wallpaper Engine 动态壁纸上融为一体：
 
@@ -58,12 +64,12 @@ DesktopWidgets.sln
 | **统一卡片宽度** | 共享全局 `CardWidth`（默认 `280px`，设置可调 `240–360px`），禁止各卡片自定义不同宽度导致纵列参差 | `GeneralConfig.CardWidth`、`WidgetWindowBase` |
 | **默认排版与间距** | 首次启动沿主屏右侧边缘（边距 `20px`）纵向齐平排列，卡片间统一 `12px` 垂直间距 | `SnapAlignmentCalculator` |
 | **双向避让与空缺收拢** | 卡片高度增减时下方卡片平滑推开/复位；卡片自动隐藏（`SetAutoHidden(true)`）时下方连续堆叠卡片自动上移补位（`240ms BackEase`），重新出现时平滑让位；跨大间距的独立堆叠互不干扰 | `VerticalCollisionResolver`、`WidgetWindowBase`、`WidgetManager` |
-| **玻璃渲染与动态环境光** | 默认 `CrystalLiquid`（`20px` SDF 超圆角 + GPU HLSL 斯涅尔折射 + RGB 色散 + 暗烟熏衰减 `×0.74` + 柔和菲涅尔边缘）；支持通过 `GlowLayout (c5)` 动态指定玻璃内部环境光圆心与半径（用于专辑辉光、太阳/月亮追踪光晕） | `LiquidGlassLensEffect.cs`、`DesktopWindowHost.cs` |
-| **物理动效与休眠** | 鼠标悬停/移动/按压由 `DampedSpring` 阻尼弹簧驱动；静止平衡后自动解绑 `CompositionTarget.Rendering` 实现 **0% 空闲 CPU** | `SpringPhysics.cs`、`WidgetWindowBase.cs` |
+| **玻璃渲染与同心圆角体系** | 遵循 Apple HIG 同心圆角公式（`OuterRadius - Padding = InnerRadius`）：默认 `CrystalLiquid` 采用 **`24px` 外圆角 + 统一 `12px` 外边距 + `12px` 同心内槽（`InnerPillCornerRadius`）**，并配 `7px` 微徽章与细发丝分隔线（`GlassHairlineDividerStyle`）；支持通过 `GlowLayout (c5)` 动态追踪内部环境光 | `LiquidGlassLensEffect.cs`、`ThemeManager.cs`、`GlassTheme.xaml` |
+| **物理动效、渐进披露与休眠** | 鼠标悬停/移动/按压由 `DampedSpring` 阻尼弹簧驱动（克制 `1.008x` 微浮起与 `±2px` 磁吸视差，按钮统一 `0.90–0.92x` 按压触觉回弹）；抽屉展开与悬停提示采用 `AnimateDisclosureReveal` + `AnimateChevronRotation` 平滑动画（单次高度测量防抖）；静止后自动解绑渲染实现 **0% 空闲 CPU** | `SpringPhysics.cs`、`WidgetWindowBase.cs`、`LiquidVolumeSlider.xaml.cs` |
 | **交互防拖拽冲突** | 卡片内按钮、滑条、滚动条及标记 `local:WidgetWindowBase.IsInteractiveControl="True"` 的自定义控件（如 `LiquidVolumeSlider`）自动放行指针事件，绝不误拖整张卡片 | `WidgetWindowBase.IsInsideInteractiveControl` |
 | **锐利文字排版** | **禁止**在 `≤12px` 正文/标签上挂 `DropShadowEffect`（会破坏像素对齐导致发糊）；统一 `Tabular` 等宽数字防刷新抖动 + `TextFormattingMode="Display"`；`DropShadowEffect` 仅限 `≥22px` 大号主数字 | `GlassTheme.xaml` |
 | **色彩体系与状态色** | 深烟熏内凹槽（`InnerPillBrush` `#34080B12`）+ 柔和银白主字（`#E2E8F2`）+ 副字（`#B4C0D4`）；温控/功耗角标采用克制语义色（低温冰蓝 `<60°C` / 温热琥珀 `60–79°C` / 高温珊瑚红 `≥80°C`） | `ThemeManager.cs`、`SystemMonitorWidget.xaml.cs` |
-| **深色 Fluent 设置界面** | 左侧导航栏 + 右侧圆角卡片分组 + 底部常驻 `中文 \| EN` 实时分段开关；全套自定义暗色 `ToggleSwitch`、`ComboBox`、`Slider`、`DataGridColumnHeader`（杜绝 Aero2 白底）与 `DWMWA_CAPTION_COLOR` 融合深色标题栏 | `SettingsWindow.xaml(.cs)` |
+| **设置窗口明暗外观** | 默认跟随 Windows 应用外观，支持独立选择明亮或深色。左侧导航、右侧分组、底部双语切换和标题栏共享主题。玻璃背景及动效见 [设置窗口设计规范](./docs/design-system.md#31-设置窗口) | `SettingsWindow.xaml`、`SettingsWindow.Appearance.cs` |
 | **应用图标标准** | 统一采用烟熏液态玻璃超椭圆图标 `Assets/app.ico`（内置 `16/24/32/48/64/128/256` 7 档 PNG 帧）与 `app-icon.png`，贯穿 `.exe` 文件图标、设置窗标题栏、侧边栏品牌徽标与高 DPI 系统托盘 | `DesktopWidgets.App.csproj`、`TrayController.cs` |
 | **矢量图标优先** | 避免依赖易退化为黑白线框的 Unicode Emoji（如 `☀`），统一使用 WPF `<Path>` / `<Canvas>` 矢量图标或 Fluent Icons | `WeatherIconView.xaml`、`SunMoonArcView.xaml`、`AudioWidget.xaml` |
 
@@ -86,10 +92,15 @@ DesktopWidgets.sln
 - **运行时编译着色器**（`HlslShaderCompiler.cs`）：调用 Windows 原生内置的 `C:\Windows\System32\d3dcompiler_47.dll` 的 `D3DCompile` 在启动时将 HLSL 编译为 `ps_3_0` 字节码（约 4.4 KB，耗时 < 5 ms）交给 WPF `PixelShader`。
 - **可定位内部环境光**（`LiquidGlassLensEffect.cs`）：着色器通过 `GlowLayout : register(c5)`（`centerX, centerY, radiusScale, strengthScale`）支持任意位置与半径的内部色光渲染——媒体卡片固定在专辑封面左侧发光，日月轨迹卡片则实时追踪太阳/月亮在弧线上的归一化坐标发光。
 - **零递归底层壁纸采样**（`DesktopBackdropCapturer.cs` + `DesktopBackdropService.cs`）：
-  - 直接定位底层渲染壁纸的 `WorkerW` / Wallpaper Engine 窗口，通过 `PrintWindow(..., PW_RENDERFULLCONTENT = 2)` 抓取到一张全局共享的 `WriteableBitmap`（不含小组件自身，彻底避免递归套娃与闪烁）；
-  - 若目标窗口返回纯黑（如受保护渲染），自动回退静态系统壁纸文件；
-  - 所有卡片共享同一份纹理，只按自身物理像素坐标 + `26px` 外扩边距计算 `ImageBrush.Viewbox`（让边缘折射可以采到卡片外侧真实像素，无边界拉丝）。
-  - 自适应采样率：悬停/拖拽时 ~15 FPS，空闲 ~8 FPS，全屏游戏时 **0 FPS**。
+  - 每个采样周期用一次后台任务从壁纸窗口调用 `PrintWindow`。两个原生 DIB 轮换读写，UI 线程保留上一张有效帧。单帧在途约束持续到 UI 写入结束，失效的帧不提交。首次成功采集前使用可用的静态壁纸，后续采集失败则保留上一帧。
+  - `BackdropRegionPlanner` 计算源图相对坐标，保留原有浮点取样精度和每边 26 个物理像素的折射范围。稳定时将相邻卡片合并成共享区域，直接从 DIB 按原始行跨度写入紧凑的 `WriteableBitmap`。首次显示、跨屏、拖动或自动补位期间可临时使用整帧，避免在旧区域外取样。
+  - 背景定时器保持空闲 125 ms、交互 66 ms。指针动效仍使用 `CompositionTarget.Rendering`。全屏休眠、锁屏和息屏分别计入暂停原因，全部解除后再恢复。
+
+### 2.2.1 可见性与服务生命周期
+
+- `WidgetOcclusionDetector` 按 Z 序检查卡片上方的窗口，排除最小化、隐藏、分层、异形、桌面壳层等不确定遮挡。只要卡片仍有露出的像素就继续更新。前台、移动、显示、隐藏等事件合并检查，另有 2 秒周期校验。普通遮挡只调节相关卡片的显示工作，保留必要的数据同步。
+- 新增卡片需在 `WidgetManager` 管理启用与退出，按实际需求启动定时器和订阅。用户禁用时停掉对应轮询。因无设备或无播放而自动隐藏时，保留恢复显示需要的扫描或事件。系统监控恢复时重建 CPU、网速基线。混音器仅在展开且可见时轮询。
+- 外观变动不应强制发起网络请求。若新增数据源需要在配置变化后重新拉取，请同时更新 `RefreshChanges` 的比较逻辑和单元测试。性能诊断模式与测量限制见 [P0 实测记录](docs/superpowers/plans/2026-12-28-desktop-widgets-performance.md)。
 
 ### 2.3 免提权系统硬件监控（CPU/GPU 温度、整机功耗与稳态 1 秒节拍）
 - **避坑 1（稳态 1 秒节拍与驱动隔离）**：独显 NVML、PDH 与 D3DKMT 调用偶发耗时波动，因此将其统一拆到独立后台 `PeriodicTimer(1250ms)`；主循环 `PeriodicTimer(1s)` 仅执行 `< 0.5ms` 的 `GetSystemTimes` + `GlobalMemoryStatusEx` + 缓存物理网卡统计，并以 `DispatcherPriority.Normal` 推送 UI，彻底消除刷新时快时慢。
@@ -122,6 +133,10 @@ DesktopWidgets.sln
 - **已内置 6 路 Provider 优先级**：`LogitechHidpp (100)` > `AtkVxe24G (95)` > `Gamepad (80)` > `BluetoothPnp (60)` > `BleGatt (40)` > `GenericHid (20)`，经 `BatteryAggregator` 自动去重、过滤离线设备、应用自定义短别名与隐藏列表。
 
 ### 2.6 SMTC 媒体封面抓取与自动裁切
+
+媒体组件的播放器与歌词视图使用同一个窗口、统一宽度和播放状态。歌词区域保持固定高度，切换视图时走原有纵向补位。`LyricsLookup` 优先读取手动放入 `lyrics` 的 `.lrc`，再查 `lyrics/lrclib` 中按曲名、歌手、专辑和时长区分的缓存。在线匹配使用 LRCLIB 的读取接口，通过临时文件原子写入缓存。已配置加密密钥的 Musixmatch 可作为备用来源。切歌取消旧查询，逐行高亮沿用 SMTC 的播放位置和更新时间，仅在歌词视图可见且正在播放时细粒度刷新。
+
+Windows 版 Apple Music 可能在歌手字段中附带专辑。歌词查询先拆分这两个字段，保留歌名中的版本标记，再按专辑与时长核对。LRCLIB 的精确查询失败时会尝试目录搜索，简繁转换由 Win32 层提供。歌手采用中文与罗马字两种写法时，只在曲名和专辑一致、时长差不超过一秒且候选明确时采用该结果。LRCLIB 查询设有总时限，超时在原歌词区提示。完整的 Apple Music 字段特性、四阶段评分规则、三层超时防线与实机排查复盘详见 [媒体歌词匹配与排查维护手册](./docs/lyrics-matching-maintenance.md)。
 - `SmtcMediaProvider.cs` 支持 4 MB 完整流读取，取消“同 `trackKey` 跳过封面重读”，并在切歌 `650ms` 后静默复查一次以兼容网易云/QQ音乐等异步下发封面的播放器。
 - `AlbumArtCropper.cs` 在 BGRA32 像素层自动检测并裁掉播放器自带的低饱和度中性白/灰/黑留白边（保护彩色封面不被误切），居中裁为 1:1 后以 `Border(CornerRadius=12)` + `ImageBrush` 实现真圆角渲染，并提取专辑主色供玻璃内环境辉光使用。
 
@@ -204,9 +219,9 @@ DesktopWidgets.sln
                     Background="{DynamicResource TopCausticBrush}"
                     IsHitTestVisible="False" />
 
-            <!-- 卡片内容区（统一 Margin="14,12"） -->
-            <StackPanel Margin="14,12">
-                <TextBlock x:Name="TitleText" Text="专注计时" Style="{StaticResource WidgetTitleStyle}" Margin="0,0,0,8" />
+            <!-- 卡片内容区（统一 Apple HIG 12px 四边等距，与 24px 外圆角构成 12px 同心内槽） -->
+            <StackPanel Margin="12">
+                <TextBlock x:Name="TitleText" Text="专注计时" Style="{StaticResource WidgetTitleStyle}" Margin="4,0,4,8" />
 
                 <!-- 内部数据块统一使用 InnerGlassPillStyle 烟熏凹槽 -->
                 <Border Style="{StaticResource InnerGlassPillStyle}" Padding="12,10">

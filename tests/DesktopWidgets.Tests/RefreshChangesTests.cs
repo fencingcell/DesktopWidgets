@@ -39,4 +39,18 @@ public sealed class RefreshChangesTests
         after.CustomApis[0].Fields.Add(new() { JsonPath = "status" });
         Assert.Equal(new RefreshChanges(false, true, true), RefreshChanges.Compare(before, after));
     }
+
+    [Fact]
+    public void SearchConfigEditsDoNotTriggerUnrelatedWidgetRefreshes()
+    {
+        var before = AppConfig.CreateDefault();
+        var after = AppConfig.CreateDefault();
+        after.Search.AllowGlobalTrigger = true;
+        after.Search.TriggerDistancePx = 104;
+        after.Search.DefaultEngine = SearchWebEngine.Google;
+        after.Search.EnableHotkey = true;
+        after.Search.ExcludedProcesses.Add("blender");
+
+        Assert.Equal(default, RefreshChanges.Compare(before, after));
+    }
 }

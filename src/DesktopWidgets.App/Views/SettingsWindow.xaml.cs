@@ -60,7 +60,7 @@ public partial class SettingsWindow : Window
     private bool _isUpdatingIcsEditor;
     private bool _isInitializing = true;
 
-    public SettingsWindow(WidgetManager manager, SettingsSection initialSection = SettingsSection.Appearance)
+    public SettingsWindow(WidgetManager manager, SettingsSection initialSection = SettingsSection.AllWidgets)
     {
         _manager = manager;
         // Deep-clone current config via JSON so Cancel cleanly discards unsaved changes.
@@ -92,13 +92,20 @@ public partial class SettingsWindow : Window
     {
         var target = section switch
         {
-            SettingsSection.Appearance => NavAppearanceRadio,
-            SettingsSection.WeatherApi => NavWeatherApiRadio,
-            SettingsSection.Calendar => NavCalendarRadio,
+            SettingsSection.AllWidgets => NavAllWidgetsRadio,
+            SettingsSection.SystemMonitor => NavSystemRadio,
+            SettingsSection.Media => NavMediaRadio,
+            SettingsSection.Audio => NavAudioRadio,
             SettingsSection.Wireless => NavWirelessRadio,
-            SettingsSection.Layout => NavLayoutRadio,
-            _ => NavAppearanceRadio
+            SettingsSection.Weather => NavWeatherRadio,
+            SettingsSection.SunMoon => NavSunMoonRadio,
+            SettingsSection.Calendar => NavCalendarRadio,
+            SettingsSection.CustomApi => NavCustomApiRadio,
+            SettingsSection.Search => NavSearchRadio,
+            SettingsSection.General => NavGeneralRadio,
+            _ => NavAllWidgetsRadio
         };
+        target.Visibility = Visibility.Visible;
         target.IsChecked = true;
     }
 
@@ -208,6 +215,27 @@ public partial class SettingsWindow : Window
         CalendarClickThroughCheck.IsChecked = _draft.CalendarWidget.ClickThroughWhenLocked;
         MediaHideIdleCheck.IsChecked = _draft.Media.HideWhenIdle;
         ClearLyricsApiKeyCheck.IsEnabled = !string.IsNullOrWhiteSpace(_draft.Media.ProtectedLyricsApiKeyBase64);
+
+        SearchEnabledCheck.IsChecked = _draft.Search.Enabled;
+        SearchAllowGlobalCheck.IsChecked = _draft.Search.AllowGlobalTrigger;
+        SearchTriggerDistanceSlider.Value = _draft.Search.TriggerDistancePx;
+        SearchExcludedProcessesBox.Text = string.Join(", ", _draft.Search.ExcludedProcesses);
+        SearchEngineCombo.SelectedIndex = _draft.Search.DefaultEngine switch
+        {
+            SearchWebEngine.Bing => 0,
+            SearchWebEngine.Google => 1,
+            SearchWebEngine.Baidu => 2,
+            SearchWebEngine.Custom => 3,
+            _ => 0
+        };
+        SearchCustomUrlBox.Text = _draft.Search.CustomSearchUrlTemplate;
+        SearchCustomUrlPanel.Visibility = _draft.Search.DefaultEngine == SearchWebEngine.Custom
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        SearchEnableHotkeyCheck.IsChecked = _draft.Search.EnableHotkey;
+        SelectHotkeyGesture(_draft.Search.HotkeyGesture);
+        UpdateSliderLabels();
+        UpdateHotkeyConflictBanner();
     }
 
     private void ApplyLanguageToUi()
@@ -215,19 +243,49 @@ public partial class SettingsWindow : Window
         var s = L;
 
         Title = s.SettingsWindowTitle;
-        NavAppearanceLabel.Text = s.NavAppearance;
-        NavWeatherApiLabel.Text = s.NavWeatherApi;
-        NavCalendarLabel.Text = s.NavCalendar;
+        SearchPlaceholderText.Text = s.GallerySearchPlaceholder;
+        NavAllWidgetsLabel.Text = s.NavAllWidgets;
+        NavSystemLabel.Text = s.NavSystem;
+        NavMediaLabel.Text = s.NavMedia;
+        NavAudioLabel.Text = s.NavAudio;
         NavWirelessLabel.Text = s.NavWireless;
-        NavLayoutLabel.Text = s.NavLayout;
+        NavWeatherLabel.Text = s.NavWeather;
+        NavSunMoonLabel.Text = s.NavSunMoon;
+        NavCalendarLabel.Text = s.NavCalendar;
+        NavCustomApiLabel.Text = s.NavCustomApi;
+        NavSearchLabel.Text = s.NavSearch;
+        NavGeneralLabel.Text = s.NavGeneral;
 
         // Page titles
-        Page1TitleText.Text = s.NavAppearance;
-        Page2TitleText.Text = s.NavWeatherApi;
-        PageCalendarTitleText.Text = s.PageCalendarTitle;
-        Page4TitleText.Text = s.NavLayout;
+        AllWidgetsTitleText.Text = s.NavAllWidgets;
+        GalleryEmptyText.Text = s.GalleryNoMatches;
+        PageSystemTitleText.Text = s.NavSystem;
+        PageMediaTitleText.Text = s.NavMedia;
+        PageAudioTitleText.Text = s.NavAudio;
+        SecWirelessDiagText.Text = s.NavWireless;
+        PageWeatherTitleText.Text = s.NavWeather;
+        PageSunMoonTitleText.Text = s.NavSunMoon;
+        PageCalendarTitleText.Text = s.NavCalendar;
+        PageCustomApiTitleText.Text = s.NavCustomApi;
+        PageSearchTitleText.Text = s.PageSearchTitle;
+        PageGeneralTitleText.Text = s.NavGeneral;
 
-        // Page 1: Appearance & General
+        // Per-widget desktop toggles
+        foreach (var check in new[] { SysEnabledCheck, MediaEnabledCheck, AudioEnabledCheck, BatEnabledCheck, WeatherEnabledCheck, SunMoonEnabledCheck, CalendarEnabledCheck })
+        {
+            check.Content = s.GalleryShowOnDesktop;
+        }
+        foreach (var check in new[] { SysClickThroughCheck, MediaClickThroughCheck, AudioClickThroughCheck, BatClickThroughCheck, WeatherClickThroughCheck, SunMoonClickThroughCheck, CalendarClickThroughCheck })
+        {
+            check.Content = s.LblClickThroughShort;
+        }
+
+        // General: Window Appearance, Widget Material & System
+        SettingsAppearanceTitleText.Text = s.SettingsAppearanceTitle;
+        SettingsSystemRadio.Content = s.SettingsAppearanceSystem;
+        SettingsLightRadio.Content = s.SettingsAppearanceLight;
+        SettingsDarkRadio.Content = s.SettingsAppearanceDark;
+
         SecGlassLookText.Text = s.SecGlassLook;
         LblBackdropModeText.Text = s.LblBackdropMode;
         UpdateComboLabels(BackdropModeCombo,
@@ -235,10 +293,6 @@ public partial class SettingsWindow : Window
             (OptSoftBlurItem, s.OptSoftBlur),
             (OptHeavyAcrylicItem, s.OptHeavyAcrylic));
 
-        SettingsAppearanceTitleText.Text = s.SettingsAppearanceTitle;
-        SettingsSystemRadio.Content = s.SettingsAppearanceSystem;
-        SettingsLightRadio.Content = s.SettingsAppearanceLight;
-        SettingsDarkRadio.Content = s.SettingsAppearanceDark;
         LblColorThemeText.Text = s.LblColorTheme;
         UpdateComboLabels(ThemeCombo,
             (OptThemeLiquidItem, s.OptThemeLiquid),
@@ -260,8 +314,17 @@ public partial class SettingsWindow : Window
         LblPauseFullscreenText.Text = s.LblPauseFullscreen;
         LblLaunchAtStartupText.Text = s.LblLaunchAtStartup;
         LblLockLayoutText.Text = s.LblLockLayout;
+        SecQuickToolsText.Text = s.SecQuickTools;
+        ResetLayoutButton.Content = s.BtnResetRightStack;
+        OpenDataFolderButton.Content = s.BtnOpenDataFolder;
 
-        // Page 2: Weather & Custom API
+        // Media
+        LblMediaHideIdleText.Text = s.LblMediaHideIdle;
+        LyricsApiKeyLabel.Text = s.MediaLyricsApiKey;
+        LyricsApiKeyDescription.Text = s.MediaLyricsApiDescription;
+        ClearLyricsApiKeyCheck.Content = s.MediaLyricsClearApiKey;
+
+        // Weather & Sun/Moon
         SecWeatherText.Text = s.SecWeather;
         AutoDetectLocationCheck.Content = s.LblAutoIpLocation;
         DetectIpButton.Content = s.BtnDetectIpNow;
@@ -276,8 +339,10 @@ public partial class SettingsWindow : Window
             (OptSiteChinaWeatherItem, s.OptSiteChinaWeather),
             (OptSiteWindyItem, s.OptSiteWindy));
         LblRefreshMinutesText.Text = s.LblRefreshMinutes;
+        SunMoonLocationSummaryText.Text = $"{s.LblCurrentCity}: {_draft.Weather.CityName} ({_draft.Weather.Latitude:0.##}, {_draft.Weather.Longitude:0.##})";
+        JumpToWeatherButton.Content = s.GalleryOpenWeatherLocation;
 
-        SecCustomApiText.Text = s.SecCustomApi;
+        // Custom API
         AddApiCardButton.Content = s.BtnAddApiCard;
         DeleteApiCardButton.Content = s.Delete;
         LblApiTitleText.Text = s.LblApiTitle;
@@ -288,7 +353,7 @@ public partial class SettingsWindow : Window
         ApplyApiDraftButton.Content = s.BtnApplyApiDraft;
         TestApiButton.Content = s.BtnTestApiParse;
 
-        // Page 2B: Calendar Sync
+        // Calendar
         SecIcloudCalDavText.Text = s.SecIcloudCalDav;
         IcloudEnabledCheck.Content = s.LblIcloudEnable;
         LblAppleIdText.Text = s.LblAppleId;
@@ -320,8 +385,7 @@ public partial class SettingsWindow : Window
         LblShowLunarText.Text = s.LblShowLunar;
         LblEnableImminentGlowText.Text = s.LblEnableImminentGlow;
 
-        // Page 3: Wireless Diagnostics
-        SecWirelessDiagText.Text = s.SecWirelessDiag;
+        // Wireless Diagnostics
         ScanWirelessButton.Content = s.BtnScanWireless;
         LblRefreshSecText.Text = s.LblRefreshSec;
         LblLowBatteryPctText.Text = s.LblLowBatteryPct;
@@ -336,7 +400,6 @@ public partial class SettingsWindow : Window
         DeviceHiddenCheck.Content = s.LblHideInCard;
         UpdateDeviceButton.Content = s.BtnUpdateDevice;
 
-        // Re-localize live status cells in diagnostics table if already populated
         if (WirelessDiagGrid.ItemsSource is IEnumerable<DiagnosticRow> existingRows)
         {
             var refreshed = existingRows.Select(r => r.IsLiveBattery
@@ -355,40 +418,44 @@ public partial class SettingsWindow : Window
             WirelessDiagGrid.ItemsSource = refreshed;
         }
 
-        // Page 4: Cards & Layout
-        SecCardsVisibilityText.Text = s.SecCardsVisibility;
-        RowSysNameText.Text = s.TraySysMonitor;
-        RowMediaNameText.Text = s.TrayMedia;
-        RowAudioNameText.Text = s.TrayAudio;
-        RowBatteryNameText.Text = s.TrayBattery;
-        RowWeatherNameText.Text = s.TrayWeather;
-        RowSunMoonNameText.Text = s.TraySunMoon;
-        RowCalendarNameText.Text = s.RowCalendarName;
-        SysEnabledCheck.Content = s.Enable;
-        MediaEnabledCheck.Content = s.Enable;
-        AudioEnabledCheck.Content = s.Enable;
-        BatEnabledCheck.Content = s.Enable;
-        WeatherEnabledCheck.Content = s.Enable;
-        SunMoonEnabledCheck.Content = s.Enable;
-        CalendarEnabledCheck.Content = s.Enable;
-        SysClickThroughCheck.Content = s.LblClickThroughShort;
-        MediaClickThroughCheck.Content = s.LblClickThroughShort;
-        AudioClickThroughCheck.Content = s.LblClickThroughShort;
-        BatClickThroughCheck.Content = s.LblClickThroughShort;
-        WeatherClickThroughCheck.Content = s.LblClickThroughShort;
-        SunMoonClickThroughCheck.Content = s.LblClickThroughShort;
-        CalendarClickThroughCheck.Content = s.LblClickThroughShort;
-        LblMediaHideIdleText.Text = s.LblMediaHideIdle;
-        LyricsApiKeyLabel.Text = s.MediaLyricsApiKey;
-        LyricsApiKeyDescription.Text = s.MediaLyricsApiDescription;
-        ClearLyricsApiKeyCheck.Content = s.MediaLyricsClearApiKey;
-        SecQuickToolsText.Text = s.SecQuickTools;
-        ResetLayoutButton.Content = s.BtnResetRightStack;
-        OpenDataFolderButton.Content = s.BtnOpenDataFolder;
+        // Gallery & Hero live previews
+        RebuildGalleryAndHeroPreviews();
 
-        // Footer (quiet by default; shows live action feedback only)
+        // Quick Search
+        SecSearchGestureText.Text = s.SecSearchGesture;
+        SecSearchGestureDescText.Text = s.SecSearchGestureDesc;
+        LblSearchEnabledText.Text = s.LblSearchEnabled;
+        LblSearchEnabledDescText.Text = s.LblSearchEnabledDesc;
+        LblSearchAllowGlobalText.Text = s.LblSearchAllowGlobal;
+        LblSearchAllowGlobalDescText.Text = s.LblSearchAllowGlobalDesc;
+        LblSearchTriggerDistanceText.Text = s.LblSearchTriggerDistance;
+        LblSearchExcludedProcessesText.Text = s.LblSearchExcludedProcesses;
+        LblSearchExcludedProcessesHintText.Text = s.LblSearchExcludedProcessesHint;
+        SecSearchEngineText.Text = s.SecSearchEngine;
+        SecSearchEngineDescText.Text = s.SecSearchEngineDesc;
+        LblSearchDefaultEngineText.Text = s.LblSearchDefaultEngine;
+        UpdateComboLabels(SearchEngineCombo,
+            (OptSearchEngineBingItem, s.OptSearchEngineBing),
+            (OptSearchEngineGoogleItem, s.OptSearchEngineGoogle),
+            (OptSearchEngineBaiduItem, s.OptSearchEngineBaidu),
+            (OptSearchEngineCustomItem, s.OptSearchEngineCustom));
+        LblSearchCustomUrlText.Text = s.LblSearchCustomUrl;
+        LblSearchCustomUrlHintText.Text = s.LblSearchCustomUrlHint;
+        SecSearchHotkeyAndIndexText.Text = s.SecSearchHotkeyAndIndex;
+        SecSearchHotkeyAndIndexDescText.Text = s.SecSearchHotkeyAndIndexDesc;
+        LblSearchEnableHotkeyText.Text = s.LblSearchEnableHotkey;
+        LblSearchEnableHotkeyDescText.Text = s.LblSearchEnableHotkeyDesc;
+        LblSearchHotkeyGestureText.Text = s.LblSearchHotkeyGesture;
+        RefreshAppIndexButton.Content = s.BtnRefreshAppIndex;
+        UpdateHotkeyConflictBanner();
+
+        // Footer
+        if (!_hasTransientFooterStatus)
+        {
+            StatusFooterText.Text = s.GalleryDragHint;
+        }
         CancelButton.Content = s.Cancel;
-        SaveButton.Content = s.SaveAndApply;
+        SaveButton.Content = s.GalleryDone;
     }
 
     private static void UpdateComboLabels(
@@ -406,20 +473,32 @@ public partial class SettingsWindow : Window
 
     private void OnNavChecked(object sender, RoutedEventArgs e)
     {
-        if (AppearancePage is null || WeatherApiPage is null || CalendarPage is null || WirelessPage is null || LayoutPage is null)
+        if (AllWidgetsPage is null || GeneralPage is null || SearchPage is null)
         {
             return;
         }
 
         FrameworkElement next = sender switch
         {
-            var nav when ReferenceEquals(nav, NavWeatherApiRadio) => WeatherApiPage,
-            var nav when ReferenceEquals(nav, NavCalendarRadio) => CalendarPage,
+            var nav when ReferenceEquals(nav, NavSystemRadio) => SystemPage,
+            var nav when ReferenceEquals(nav, NavMediaRadio) => MediaPage,
+            var nav when ReferenceEquals(nav, NavAudioRadio) => AudioPage,
             var nav when ReferenceEquals(nav, NavWirelessRadio) => WirelessPage,
-            var nav when ReferenceEquals(nav, NavLayoutRadio) => LayoutPage,
-            _ => AppearancePage
+            var nav when ReferenceEquals(nav, NavWeatherRadio) => WeatherPage,
+            var nav when ReferenceEquals(nav, NavSunMoonRadio) => SunMoonPage,
+            var nav when ReferenceEquals(nav, NavCalendarRadio) => CalendarPage,
+            var nav when ReferenceEquals(nav, NavCustomApiRadio) => CustomApiPage,
+            var nav when ReferenceEquals(nav, NavSearchRadio) => SearchPage,
+            var nav when ReferenceEquals(nav, NavGeneralRadio) => GeneralPage,
+            _ => AllWidgetsPage
         };
-        foreach (var page in new FrameworkElement[] { AppearancePage, WeatherApiPage, CalendarPage, WirelessPage, LayoutPage })
+
+        FrameworkElement[] allPages =
+        [
+            AllWidgetsPage, SystemPage, MediaPage, AudioPage, WirelessPage,
+            WeatherPage, SunMoonPage, CalendarPage, CustomApiPage, SearchPage, GeneralPage
+        ];
+        foreach (var page in allPages)
         {
             page.Visibility = ReferenceEquals(page, next) ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -447,6 +526,10 @@ public partial class SettingsWindow : Window
         if (OpacityLabel is not null)
         {
             OpacityLabel.Text = $"{Math.Round(OpacitySlider.Value * 100):0}%";
+        }
+        if (SearchTriggerDistanceLabel is not null && SearchTriggerDistanceSlider is not null)
+        {
+            SearchTriggerDistanceLabel.Text = $"{Math.Round(SearchTriggerDistanceSlider.Value):0} px";
         }
     }
 
@@ -556,6 +639,7 @@ public partial class SettingsWindow : Window
         };
         _apiItems.Add(item);
         CustomApiListBox.SelectedItem = item;
+        RebuildGalleryAndHeroPreviews();
     }
 
     private void OnDeleteCustomApiClick(object sender, RoutedEventArgs e)
@@ -564,6 +648,7 @@ public partial class SettingsWindow : Window
         _apiItems.Remove(_selectedApi);
         _selectedApi = null;
         CustomApiEditorPanel.IsEnabled = false;
+        RebuildGalleryAndHeroPreviews();
     }
 
     private void OnCustomApiSelected(object sender, SelectionChangedEventArgs e)
@@ -1069,7 +1154,7 @@ public partial class SettingsWindow : Window
     private void OnResetLayoutClick(object sender, RoutedEventArgs e)
     {
         _manager.ResetRightStackLayout();
-        StatusFooterText.Text = L.MsgLayoutResetDone;
+        SetTransientFooterStatus(L.MsgLayoutResetDone);
     }
 
     private void OnOpenDataFolderClick(object sender, RoutedEventArgs e)
@@ -1083,6 +1168,59 @@ public partial class SettingsWindow : Window
         catch (Exception ex)
         {
             AppLogger.Warn($"Open data folder failed: {ex.Message}");
+        }
+    }
+
+    private void OnSearchEngineSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SearchCustomUrlPanel is null) return;
+        SearchCustomUrlPanel.Visibility = SearchEngineCombo.SelectedIndex == 3
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+    }
+
+    private async void OnRefreshAppIndexClick(object sender, RoutedEventArgs e)
+    {
+        RefreshAppIndexButton.IsEnabled = false;
+        try
+        {
+            var count = await _manager.RefreshSpotlightCatalogAsync(_testCts.Token);
+            SetTransientFooterStatus(string.Format(CultureInfo.CurrentCulture, L.MsgAppIndexRefreshedFormat, count));
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            RefreshAppIndexButton.IsEnabled = true;
+        }
+    }
+
+    private void SelectHotkeyGesture(string? gesture)
+    {
+        var target = string.IsNullOrWhiteSpace(gesture) ? SearchConfig.DefaultHotkeyGesture : gesture.Trim();
+        for (var i = 0; i < SearchHotkeyCombo.Items.Count; i++)
+        {
+            if (SearchHotkeyCombo.Items[i] is ComboBoxItem item &&
+                string.Equals(item.Content?.ToString(), target, StringComparison.OrdinalIgnoreCase))
+            {
+                SearchHotkeyCombo.SelectedIndex = i;
+                return;
+            }
+        }
+        SearchHotkeyCombo.SelectedIndex = 0;
+    }
+
+    private void UpdateHotkeyConflictBanner()
+    {
+        if (SearchHotkeyWarningText is null) return;
+        var conflict = _manager.SpotlightHotkeyConflict;
+        if (!string.IsNullOrWhiteSpace(conflict))
+        {
+            SearchHotkeyWarningText.Text = string.Format(CultureInfo.CurrentCulture, L.MsgHotkeyConflictFormat, conflict);
+            SearchHotkeyWarningText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SearchHotkeyWarningText.Visibility = Visibility.Collapsed;
         }
     }
 
@@ -1245,6 +1383,24 @@ public partial class SettingsWindow : Window
         }
 
         _draft.CustomApis = _apiItems.ToList();
+
+        _draft.Search.Enabled = SearchEnabledCheck.IsChecked == true;
+        _draft.Search.AllowGlobalTrigger = SearchAllowGlobalCheck.IsChecked == true;
+        _draft.Search.TriggerDistancePx = (int)Math.Round(SearchTriggerDistanceSlider.Value);
+        _draft.Search.DefaultEngine = SearchEngineCombo.SelectedIndex switch
+        {
+            1 => SearchWebEngine.Google,
+            2 => SearchWebEngine.Baidu,
+            3 => SearchWebEngine.Custom,
+            _ => SearchWebEngine.Bing
+        };
+        _draft.Search.CustomSearchUrlTemplate = SearchCustomUrlBox.Text.Trim();
+        _draft.Search.EnableHotkey = SearchEnableHotkeyCheck.IsChecked == true;
+        _draft.Search.HotkeyGesture = (SearchHotkeyCombo.SelectedItem as ComboBoxItem)?.Content?.ToString()
+            ?? SearchConfig.DefaultHotkeyGesture;
+        _draft.Search.ExcludedProcesses = SearchExcludedProcessesBox.Text
+            .Split([',', ';', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
 
         _manager.ApplyConfig(_draft);
         Close();

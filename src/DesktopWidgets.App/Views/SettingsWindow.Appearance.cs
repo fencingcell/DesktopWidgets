@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -17,10 +19,12 @@ namespace DesktopWidgets.App.Views;
 public partial class SettingsWindow
 {
     private const int DwmImmersiveDarkMode = 20;
+    private const int DwmWindowCornerPreference = 33;
     private const int DwmBorderColor = 34;
     private const int DwmCaptionColor = 35;
     private const int DwmTextColor = 36;
     private const int DwmSystemBackdrop = 38;
+    private const int DwmCornerRound = 2;
     private const int DwmBackdropNone = 1;
     private const int DwmBackdropAcrylic = 3;
     private const int WmDwmCompositionChanged = 0x031E;
@@ -91,7 +95,39 @@ public partial class SettingsWindow
             SetPointerSheen(true);
         };
         SettingsSurface.MouseLeave += (_, _) => SetPointerSheen(false);
+        SettingsSurface.MouseLeftButtonDown += OnWindowSurfaceMouseLeftButtonDown;
     }
+
+    private void OnWindowSurfaceMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ButtonState != MouseButtonState.Pressed) return;
+        if (e.OriginalSource is DependencyObject dep && IsInteractiveSettingsElement(dep)) return;
+
+        try
+        {
+            DragMove();
+        }
+        catch (InvalidOperationException) { }
+    }
+
+    private static bool IsInteractiveSettingsElement(DependencyObject? dep)
+    {
+        while (dep is not null)
+        {
+            if (dep is System.Windows.Controls.Primitives.ButtonBase or System.Windows.Controls.TextBox or PasswordBox or
+                System.Windows.Controls.ComboBox or ComboBoxItem or Slider or Thumb or System.Windows.Controls.Primitives.ScrollBar or
+                ListBoxItem or DataGridRow or DataGridColumnHeader or WidgetPreviewCard)
+            {
+                return true;
+            }
+            dep = VisualTreeHelper.GetParent(dep);
+        }
+        return false;
+    }
+
+    private void OnMinimizeWindowClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void OnCloseWindowClick(object sender, RoutedEventArgs e) => Close();
 
     private IntPtr OnSettingsWindowMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
@@ -168,13 +204,14 @@ public partial class SettingsWindow
         var foreground = ((SolidColorBrush)FindResource("TextPrimary")).Color;
         var border = ((SolidColorBrush)FindResource("InputBorder")).Color;
         DwmSetWindowAttribute(handle, DwmImmersiveDarkMode, dark, sizeof(int));
+        DwmSetWindowAttribute(handle, DwmWindowCornerPreference, DwmCornerRound, sizeof(int));
         DwmSetWindowAttribute(handle, DwmTextColor, highContrast ? -1 : ColorRef(foreground), sizeof(int));
 
         var glass = !highContrast && _systemAppearance?.AdvancedEffectsEnabled == true &&
             DwmSetWindowAttribute(handle, DwmSystemBackdrop, DwmBackdropAcrylic, sizeof(int)) == 0 &&
             DwmExtendFrameIntoClientArea(handle, new FrameMargins { Left = -1 }) == 0;
         DwmSetWindowAttribute(handle, DwmBorderColor, highContrast || glass && dark == 0 ? -1 : ColorRef(border), sizeof(int));
-        DwmSetWindowAttribute(handle, DwmCaptionColor, highContrast || glass && dark == 0 ? -1 : ColorRef(canvas), sizeof(int));
+        DwmSetWindowAttribute(handle, DwmCaptionColor, highContrast || glass ? -1 : ColorRef(canvas), sizeof(int));
         if (glass)
         {
             Background = WpfBrushes.Transparent;
